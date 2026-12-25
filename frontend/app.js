@@ -164,6 +164,16 @@ async function loadPrompts() {
   }
 }
 
+async function loadWorkspaceDocs() {
+  if (!state.activeWsId) return;
+  try {
+    const stats = await api(`/workspaces/${state.activeWsId}/documents`);
+    $("wsDocStats").textContent = `${stats.pdf_count} pdf · ${stats.chunks} ch`;
+  } catch {
+    $("wsDocStats").textContent = "0 ch";
+  }
+}
+
 async function selectWorkspace(id) {
   state.activeWsId = id;
   const ws = state.workspaces.find((w) => w.id === id);
@@ -175,7 +185,7 @@ async function selectWorkspace(id) {
   const res = await api(`/workspaces/${id}/messages`);
   state.messages = res.messages || [];
   renderMessages();
-  await loadBookmarks();
+  await Promise.all([loadBookmarks(), loadWorkspaceDocs()]);
 }
 
 async function loadWorkspaces() {
@@ -254,6 +264,34 @@ $("clearChatBtn").onclick = async () => {
   await api(`/workspaces/${state.activeWsId}/messages`, { method: "DELETE" });
   state.messages = [];
   renderMessages();
+};
+$("wsPdfInput").onchange = async (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file || !state.activeWsId) return;
+  const form = new FormData();
+  form.append("file", file);
+  setStatus("Uploading PDF…");
+  try {
+    await api(`/workspaces/${state.activeWsId}/upload`, { method: "POST", body: form });
+    setStatus("Uploaded — click Index");
+    await loadWorkspaceDocs();
+  } catch (err) {
+    setStatus("Upload error");
+    alert(err.message);
+  }
+  e.target.value = "";
+};
+$("wsIndexBtn").onclick = async () => {
+  if (!state.activeWsId) return;
+  setStatus("Indexing…");
+  try {
+    const res = await api(`/workspaces/${state.activeWsId}/index`, { method: "POST" });
+    setStatus(res.message || "Indexed");
+    await loadWorkspaceDocs();
+  } catch (err) {
+    setStatus("Index error");
+    alert(err.message);
+  }
 };
 $("exportBtn").onclick = () => {
   const blob = new Blob([JSON.stringify(state.messages, null, 2)], { type: "application/json" });

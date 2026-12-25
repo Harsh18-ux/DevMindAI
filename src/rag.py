@@ -9,6 +9,7 @@ import re
 import tempfile
 import threading
 from collections import Counter
+from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,69 @@ def _serialized(operation):
             return operation(*args, **kwargs)
 
     return locked
+
+
+@contextmanager
+def workspace_scope(workspace_id: int):
+    """Temporarily isolate DATA_PATH and COLLECTION_NAME to a single user workspace."""
+    if not isinstance(workspace_id, int) or workspace_id < 1:
+        raise ValueError("workspace_id must be a positive integer.")
+    global DATA_PATH, COLLECTION_NAME
+    with _store_lock:
+        prev_data = DATA_PATH
+        prev_col = COLLECTION_NAME
+        DATA_PATH = prev_data / f"ws_{workspace_id}"
+        COLLECTION_NAME = f"{prev_col}_ws_{workspace_id}"
+        try:
+            yield {"workspace_id": workspace_id, "data_path": DATA_PATH, "collection_name": COLLECTION_NAME}
+        finally:
+            DATA_PATH = prev_data
+            COLLECTION_NAME = prev_col
+
+
+_LEX_TOKEN_RE = re.compile(r"[a-z0-9_]{2,}")
+
+
+def hybrid_rerank(
+    query: str,
+    candidates: list[dict[str, Any]],
+    k: int = DEFAULT_RETRIEVAL_K,
+    rrf_k: int = 60,
+) -> list[dict[str, Any]]:
+    """Fuse dense vector rank with exact lexical token overlap using Reciprocal Rank Fusion."""
+    if not candidates or len(candidates) <= 1:
+        return candidates[:k]
+
+    query_tokens = set(_LEX_TOKEN_RE.findall((query or "").lower()))
+    if not query_tokens:
+        return candidates[:k]
+
+    # Dense vector ranking follows incoming candidate order (lowest distance first).
+    vec_rank = {idx: rank for rank, idx in enumerate(range(len(candidates)), start=1)}
+
+    def _lex_score(text: str) -> float:
+        doc_tokens = _LEX_TOKEN_RE.findall((text or "").lower())
+        if not doc_tokens:
+            return 0.0
+        counts = Counter(doc_tokens)
+        return sum(1.0 + math.log(counts[t]) for t in query_tokens if counts[t] > 0)
+
+    lex_scores = [(idx, _lex_score(item.get("content", ""))) for idx, item in enumerate(candidates)]
+    lex_ordered = sorted(lex_scores, key=lambda pair: (-pair[1], pair[0]))
+    lex_rank = {idx: rank for rank, (idx, _) in enumerate(lex_ordered, start=1)}
+
+    fused: list[tuple[float, int, dict[str, Any]]] = []
+    for idx, item in enumerate(candidates):
+        lex_val = dict(lex_scores)[idx]
+        # Give lexical rank weight only when query tokens actually match the chunk.
+        score = 1.0 / (rrf_k + vec_rank[idx])
+        if lex_val > 0:
+            score += 1.0 / (rrf_k + lex_rank[idx])
+        enriched = {**item, "rrf_score": round(score, 6)}
+        fused.append((score, idx, enriched))
+
+    fused.sort(key=lambda t: (-t[0], t[1]))
+    return [item for _, _, item in fused[:k]]
 
 
 def get_embeddings() -> GoogleGenerativeAIEmbeddings:
@@ -693,7 +757,8 @@ def retrieve_documents(
             embedding_function=get_embeddings(),
             create_collection_if_not_exists=False,
         )
-        scored_docs = db.similarity_search_with_score(query, k=k, filter={"source": {"$in": selected}})
+        fetch_k = min(max(k * 2, k), stats["chunks"])
+        scored_docs = db.similarity_search_with_score(query, k=fetch_k, filter={"source": {"$in": selected}})
     results: list[dict[str, Any]] = []
     for doc, distance in scored_docs:
         page_raw = doc.metadata.get("page")
@@ -709,7 +774,7 @@ def retrieve_documents(
                 "relevance": _distance_to_relevance(distance) if distance is not None else None,
             }
         )
-    return results
+    return hybrid_rerank(query, results, k=k)
 
 
 def extract_citations(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:

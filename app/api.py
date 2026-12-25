@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import threading
@@ -12,13 +13,13 @@ from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from src.agent import MAX_AUDIO_BYTES, ask_devmind, transcribe_audio_bytes
+from src.agent import MAX_AUDIO_BYTES, ask_devmind, stream_devmind, transcribe_audio_bytes
 from src.config import (
     GEMINI_CHAT_MODEL,
     GEMINI_EMBEDDING_MODEL,
@@ -36,8 +37,8 @@ from src.rag import (
 
 app = FastAPI(
     title="DevMind AI API",
-    description="Generative AI + LangGraph Agentic Routing + ChromaDB RAG + Accounts + Workspaces + Web SPA",
-    version="5.0.0",
+    description="Generative AI + LangGraph Agentic Routing + Hybrid RRF RAG + SSE Streaming + Multi-User Workspaces",
+    version="6.0.0",
 )
 
 _FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -229,6 +230,18 @@ def ask(payload: AskRequest) -> AskResponse:
     if result["error"]:
         raise HTTPException(status_code=_error_status(result.get("error_kind")), detail=result["error"])
     return AskResponse(**result)
+
+
+@app.post("/ask/stream")
+def ask_stream(payload: AskRequest):
+    """Server-Sent Events endpoint yielding status, token, and done events."""
+    history = [m.model_dump() for m in payload.chat_history] if payload.chat_history else None
+
+    def _event_gen():
+        for evt in stream_devmind(payload.query, chat_history=history):
+            yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(_event_gen(), media_type="text/event-stream")
 
 
 _ALLOWED_AUDIO_EXTENSIONS = {".wav", ".mp3", ".m4a", ".ogg", ".webm", ".flac"}
@@ -459,6 +472,7 @@ def api_workspace_ask(
     payload: WorkspaceAskRequest,
     user: Annotated[dict[str, Any], Depends(_require_user)],
 ) -> AskResponse:
+    from src.rag import workspace_scope
     from src.workspaces import append_workspace_message, get_workspace_messages
 
     hist_res = get_workspace_messages(user["id"], workspace_id, limit=30)
@@ -469,7 +483,8 @@ def api_workspace_ask(
         {"role": m["role"], "content": m["content"], "mode": m.get("mode")}
         for m in hist_res["messages"]
     ]
-    result = ask_devmind(payload.query, chat_history=history)
+    with workspace_scope(workspace_id):
+        result = ask_devmind(payload.query, chat_history=history)
     if result["error"]:
         raise HTTPException(status_code=_error_status(result.get("error_kind")), detail=result["error"])
 
@@ -529,4 +544,95 @@ def api_delete_workspace_bookmark(
     res = delete_workspace_bookmark(user["id"], workspace_id, bookmark_id)
     if not res["ok"]:
         raise HTTPException(status_code=404, detail=res["error"])
+    return res
+
+
+def _verify_workspace_owner(user_id: int, workspace_id: int) -> None:
+    from src.workspaces import get_workspace
+
+    if get_workspace(user_id, workspace_id) is None:
+        raise HTTPException(status_code=404, detail="Workspace not found or access denied.")
+
+
+@app.get("/workspaces/{workspace_id}/documents")
+def api_workspace_documents(
+    workspace_id: int,
+    user: Annotated[dict[str, Any], Depends(_require_user)],
+) -> dict[str, Any]:
+    from src.rag import workspace_scope
+
+    _verify_workspace_owner(user["id"], workspace_id)
+    with workspace_scope(workspace_id):
+        return get_kb_stats()
+
+
+@app.post("/workspaces/{workspace_id}/upload")
+def api_workspace_upload(
+    workspace_id: int,
+    file: Annotated[UploadFile, File()],
+    user: Annotated[dict[str, Any], Depends(_require_user)],
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    from src.rag import workspace_scope
+
+    _verify_workspace_owner(user["id"], workspace_id)
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Only PDF files (.pdf) are supported.")
+    content = file.file.read(MAX_UPLOAD_SIZE_BYTES + 1)
+    if len(content) > MAX_UPLOAD_SIZE_BYTES:
+        raise HTTPException(status_code=413, detail="Uploaded PDF exceeds maximum size limit.")
+    with workspace_scope(workspace_id):
+        res = save_uploaded_pdf(file.filename, content, allow_overwrite=overwrite)
+    if not res["ok"]:
+        code = {"exists": 409, "storage_error": 500}.get(res.get("status"), 400)
+        raise HTTPException(status_code=code, detail=res["message"])
+    return res
+
+
+@app.delete("/workspaces/{workspace_id}/documents/{filename:path}")
+def api_workspace_delete_doc(
+    workspace_id: int,
+    filename: str,
+    user: Annotated[dict[str, Any], Depends(_require_user)],
+) -> dict[str, Any]:
+    from src.rag import workspace_scope
+
+    _verify_workspace_owner(user["id"], workspace_id)
+    with workspace_scope(workspace_id):
+        res = delete_document(filename)
+    if not res["ok"]:
+        code = {"invalid": 400, "missing": 404}.get(res.get("status"), 500)
+        raise HTTPException(status_code=code, detail=res["message"])
+    return res
+
+
+@app.post("/workspaces/{workspace_id}/index")
+def api_workspace_index(
+    workspace_id: int,
+    user: Annotated[dict[str, Any], Depends(_require_user)],
+    reset: bool = False,
+) -> dict[str, Any]:
+    from src.rag import workspace_scope
+
+    _verify_workspace_owner(user["id"], workspace_id)
+    with workspace_scope(workspace_id):
+        res = build_vector_db(reset=reset)
+    if not res["ok"]:
+        raise HTTPException(status_code=_error_status(res.get("kind")), detail=res["message"])
+    return res
+
+
+@app.delete("/workspaces/{workspace_id}/index")
+def api_workspace_clear_index(
+    workspace_id: int,
+    user: Annotated[dict[str, Any], Depends(_require_user)],
+    delete_files: bool = False,
+) -> dict[str, Any]:
+    from src.rag import workspace_scope
+
+    _verify_workspace_owner(user["id"], workspace_id)
+    with workspace_scope(workspace_id):
+        res = clear_vector_db(delete_files=delete_files)
+    if not res["ok"]:
+        raise HTTPException(status_code=500, detail=res["message"])
     return res

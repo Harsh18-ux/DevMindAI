@@ -51,7 +51,7 @@ class V4ReleaseTests(unittest.TestCase):
             self.assertEqual(summary["error_count"], 1)
 
     def test_v4_release_metadata_and_docs(self) -> None:
-        self.assertTrue(fastapi_app.version.startswith(("4.", "5.")))
+        self.assertTrue(fastapi_app.version.startswith(("4.", "5.", "6.")))
         for rel in (
             "SECURITY.md",
             "LICENSE",

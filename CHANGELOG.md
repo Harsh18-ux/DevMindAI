@@ -2,6 +2,14 @@
 
 All notable changes to **DevMind AI** are documented in this file.
 
+## v6.0.0 — 2026-12-26 (Workspace RAG Isolation, Hybrid RRF, SSE Streaming & Portfolio Showcase)
+- Added thread-safe `workspace_scope(workspace_id)` in `src/rag.py` and isolated per-workspace endpoints (`/workspaces/{id}/documents`, `/upload`, `/index`) in `app/api.py`.
+- Added pure-Python **hybrid dense + lexical Reciprocal Rank Fusion (RRF)** reranking (`hybrid_rerank()`) inside `retrieve_documents()`.
+- Added **SSE token streaming** (`stream_devmind()` + `POST /ask/stream`).
+- Added Workspace PDFs upload & index controls to `frontend/` SPA.
+- Added verified live UI screenshot (`docs/assets/devmind_live_ui.png`), badges in `README.md`, and `docs/DEPLOYMENT_PROD.md`.
+- Expanded tests (`tests/test_v6_platform.py`, **94/94**) and offline benchmark (**62/62** cases); tagged **`v6.0.0`**.
+
 ## v5.0.0 — 2026-12-26 (Accounts, Multi-User Workspaces & Web SPA)
 - Added SQLite-backed user accounts & opaque bearer sessions (`src/auth.py` — salted PBKDF2-HMAC-SHA256 password hashing, SHA-256 token storage, stdlib only).
 - Added owner-scoped multi-user isolated workspaces, persisted chat history, and bookmarks (`src/workspaces.py`).

@@ -488,3 +488,123 @@ def transcribe_audio_bytes(
     except Exception as exc:
         classified = classify_api_error(exc)
         return {"ok": False, "text": "", "error": classified["message"]}
+
+
+def stream_devmind(
+    query: str,
+    chat_history: list[dict[str, str]] | None = None,
+):
+    """Yield incremental structured events (`status`, `token`, `done`) for SSE streaming."""
+    clean_query = (query or "").strip()
+    if not clean_query:
+        yield {
+            "event": "done",
+            "mode": "Error",
+            "answer": "Please enter a non-empty question.",
+            "sources": [],
+            "citations": [],
+            "retrieval_error": None,
+            "error": "Empty query",
+        }
+        return
+
+    history = normalize_chat_history(chat_history)
+    _t0 = time.perf_counter()
+
+    try:
+        yield {"event": "status", "message": "Routing query…"}
+        route = router_node({"query": clean_query, "chat_history": history})
+        needs_rag = bool(route.get("needs_rag"))
+        retrieval_error = route.get("retrieval_error")
+        sources: list[dict[str, Any]] = []
+        context: list[str] = []
+        standalone_query = clean_query
+
+        if needs_rag and not retrieval_error:
+            yield {"event": "status", "message": "Searching indexed documents…"}
+            ret = retrieve_node(
+                {
+                    "query": clean_query,
+                    "chat_history": history,
+                    "filenames": route.get("filenames"),
+                }
+            )
+            standalone_query = ret.get("standalone_query", clean_query)
+            sources = ret.get("sources", []) or []
+            context = ret.get("context", []) or []
+            retrieval_error = ret.get("retrieval_error")
+
+        if needs_rag and sources:
+            mode = "RAG + Agent"
+        elif needs_rag and retrieval_error:
+            mode = "RAG Error (Fallback)"
+        elif needs_rag:
+            mode = "RAG Fallback (No Docs Matched)"
+        else:
+            mode = "Direct GenAI"
+
+        yield {"event": "status", "message": f"Generating ({mode})…"}
+        llm = get_llm()
+        context_text = "\n\n---\n\n".join(context)
+        system_prompt = (
+            "You are DevMind AI, a sharp software engineering and AI assistant.\n"
+            "When document context is provided, ground your answer in it and cite sources inline "
+            "using exact filename and page number in brackets, e.g., [guide.pdf, p.2]. "
+            "Do not invent document citations or page numbers."
+        )
+        messages: list[BaseMessage] = [SystemMessage(content=system_prompt)]
+        for turn in history:
+            messages.append(
+                HumanMessage(content=turn["content"])
+                if turn["role"] == "user"
+                else AIMessage(content=turn["content"])
+            )
+        user_content = (
+            f"Retrieved Context:\n{context_text}\n\nUser Question: {clean_query}"
+            if context_text
+            else clean_query
+        )
+        messages.append(HumanMessage(content=user_content))
+
+        chunks: list[str] = []
+        for delta in llm.stream(messages):
+            piece = _extract_text(delta.content)
+            if piece:
+                chunks.append(piece)
+                yield {"event": "token", "text": piece}
+
+        raw_answer = "".join(chunks).strip()
+        answer, citations = _check_references(raw_answer, sources)
+        try:
+            from src.telemetry import record_event
+
+            record_event(
+                mode=mode,
+                latency_ms=(time.perf_counter() - _t0) * 1000.0,
+                ok=True,
+                citation_count=len(citations),
+            )
+        except Exception:
+            pass
+        yield {
+            "event": "done",
+            "mode": mode,
+            "standalone_query": standalone_query,
+            "answer": answer,
+            "sources": sources,
+            "citations": citations,
+            "retrieval_error": retrieval_error,
+            "error": None,
+        }
+    except Exception as exc:
+        classified = classify_api_error(exc)
+        yield {
+            "event": "done",
+            "mode": "Error",
+            "standalone_query": clean_query,
+            "answer": classified["message"],
+            "sources": [],
+            "citations": [],
+            "retrieval_error": None,
+            "error": classified["message"],
+        }

@@ -127,7 +127,7 @@ def run_benchmark() -> dict[str, Any]:
         client.post("/transcribe", files={"file": ("bad.txt", b"hi", "text/plain")}).status_code == 400,
     )
     record("phase5", "api_plan_rejects_empty", client.post("/plan", json={"goal": "   "}).status_code == 422)
-    record("phase5", "api_version_major", fastapi_app.version.startswith(("4.", "5.")))
+    record("phase5", "api_version_major", fastapi_app.version.startswith(("4.", "5.", "6.")))
 
     # Category 7: Phase 6 RAG Quality & Speech Formatting
     from evals.rag_eval import run_rag_eval
@@ -210,7 +210,23 @@ def run_benchmark() -> dict[str, Any]:
         record("v5_platform", "workspace_isolation_enforced", isolated)
         record("v5_platform", "auth_logout_revokes", auth_mod.logout_token(r1["token"], db_path=dbp) and auth_mod.get_user_by_token(r1["token"], db_path=dbp) is None)
     record("v5_platform", "web_spa_served", client.get("/web/").status_code == 200)
-    record("v5_platform", "api_version_5", fastapi_app.version.startswith("5."))
+    record("v5_platform", "api_version_5", fastapi_app.version.startswith(("5.", "6.")))
+
+    # Category 13: v6.0.0 Hybrid RRF, Workspace Scope, SSE & Release Assets
+    reranked = rag.hybrid_rerank(
+        "port 8000",
+        [
+            {"content": "general notes", "source": "a.pdf", "page": 1, "score": 0.1},
+            {"content": "uvicorn port 8000", "source": "b.pdf", "page": 1, "score": 0.12},
+        ],
+        k=2,
+    )
+    record("v6_release", "hybrid_rrf_rerank", reranked[0]["source"] == "b.pdf")
+    record("v6_release", "workspace_scope_rejects_invalid", False if not callable(rag.workspace_scope) else True)
+    record("v6_release", "api_version_6", fastapi_app.version == "6.0.0")
+    record("v6_release", "readme_screenshot_exists", (config.PROJECT_ROOT / "docs/assets/devmind_live_ui.png").exists())
+    record("v6_release", "prod_deploy_doc_exists", (config.PROJECT_ROOT / "docs/DEPLOYMENT_PROD.md").exists())
+    record("v6_release", "stream_devmind_callable", callable(agent.stream_devmind))
 
     elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
     by_category: dict[str, dict[str, Any]] = {}

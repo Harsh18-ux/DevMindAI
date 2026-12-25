@@ -215,3 +215,11 @@ The earlier log below describes previous runs. The following checks apply to thi
   - Built `frontend/index.html`, `frontend/styles.css`, `frontend/app.js`, and `run_web_app.ps1` (Node.js not installed locally, so zero-Node ES-module SPA guarantees 100% runnable verification).
   - Added `data_store/` to `.gitignore`, allowlisted new runtime modules & `frontend/` in `.dockerignore`, added `tests/test_v5_accounts_workspaces.py`, expanded benchmark to **56 cases**.
   - Tagged release **`v5.0.0`** and pushed to public GitHub.
+
+- [x] **Milestone 21: v6.0.0 — Per-Workspace RAG Isolation, Hybrid RRF, SSE Streaming & Showcase**
+  - Added `workspace_scope(workspace_id)` + pure-Python `hybrid_rerank()` (Reciprocal Rank Fusion) in `src/rag.py`.
+  - Added `stream_devmind()` in `src/agent.py` and `POST /ask/stream` (SSE) + per-workspace `/workspaces/{id}/documents|upload|index` in `app/api.py` (`version="6.0.0"`).
+  - Updated `frontend/` SPA with Workspace PDFs upload & index controls.
+  - Added `docs/assets/devmind_live_ui.png` (embedded in `README.md` with badges) and `docs/DEPLOYMENT_PROD.md`.
+  - Added `tests/test_v6_platform.py` (5 new tests) and expanded `evals/benchmark.py` (`56 → 62` cases).
+  - Tagged release **`v6.0.0`** and pushed to public GitHub.

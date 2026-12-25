@@ -1,6 +1,18 @@
 # DevMind AI
 
-Ask software engineering questions, search a PDF library and check the pages behind an answer. DevMind AI uses LangGraph to route requests between Gemini and a local Chroma index. Streamlit provides a chat interface and FastAPI exposes the same Python workflow over HTTP.
+[![Version](https://img.shields.io/badge/release-v6.0.0-45dac0)](https://github.com/Harsh18-ux/DevMindAI/releases/tag/v6.0.0)
+[![Python](https://img.shields.io/badge/python-3.13-3776ab)](requirements.txt)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Live Demo](https://img.shields.io/badge/demo-Streamlit%20Cloud-ff4b4b)](https://devmindai-harsh.streamlit.app/)
+
+Ask software engineering questions, search a PDF library with **hybrid dense + lexical (RRF) retrieval**, and inspect the verified pages behind every answer. **DevMind AI** includes:
+- **Live Cloud UI** ([https://devmindai-harsh.streamlit.app/](https://devmindai-harsh.streamlit.app/)) with native **voice input**, **Listen/Stop read-aloud**, prompt templates, chat search, bookmarks, `👍/👎` feedback, and **Markdown / JSON / printable HTML** exports.
+- **Multi-User Web SPA** (`http://127.0.0.1:8000/web` via `.\run_web_app.ps1`) with SQLite **user accounts**, **per-workspace isolated PDFs & ChromaDB indexes**, and **SSE token streaming** (`POST /ask/stream`).
+- **Windows Local Desktop Agent** (`.\run_desktop_agent.ps1`) with sandboxed file read/search, Gemini Vision `/screen`, diff-preview `/write` + `/undo`, blocklist-protected `/run`, multi-step LangGraph `/plan`, reusable `/playbooks`, and optional PyAutoGUI `/gui`.
+
+![DevMind AI Live UI](docs/assets/devmind_live_ui.png)
+
+> See [Architecture](docs/ARCHITECTURE.md) · [Production Scale-Out Blueprint](docs/DEPLOYMENT_PROD.md) · [Security Policy](SECURITY.md) · [Changelog](CHANGELOG.md) · [4-Month Roadmap](ROADMAP_4_MONTHS.md)
 
 **Example** — A two-page release guide says Orion uses port 9132 and names its release owner on the second page. Ask “Which port does Project Orion use according to orion.pdf?” and follow up with “Who owns its release?” The [live smoke test](tests/live_smoke.py) checks both answers, the second-page citations and the rewritten search.
 
