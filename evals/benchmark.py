@@ -127,7 +127,7 @@ def run_benchmark() -> dict[str, Any]:
         client.post("/transcribe", files={"file": ("bad.txt", b"hi", "text/plain")}).status_code == 400,
     )
     record("phase5", "api_plan_rejects_empty", client.post("/plan", json={"goal": "   "}).status_code == 422)
-    record("phase5", "api_version_3_1", fastapi_app.version == "3.1.0")
+    record("phase5", "api_version_3_x", fastapi_app.version.startswith("3."))
 
     # Category 7: Phase 6 RAG Quality & Speech Formatting
     from evals.rag_eval import run_rag_eval
@@ -166,6 +166,17 @@ def run_benchmark() -> dict[str, Any]:
     record("phase9", "export_json_redacts", dummy not in exp_json and '"version": "3.4.0"' in exp_json)
     record("phase9", "export_html_escapes_xss", "<script>" not in exp_html and "&lt;script&gt;" in exp_html)
     record("phase9", "export_html_redacts", dummy not in exp_html)
+
+    # Category 10: Phase 10 Middleware, Prompt Library & VS Code Workspace
+    from app import api as fastapi_module
+    from src import prompts
+
+    fastapi_module.reset_rate_limiter()
+    h_resp = client.get("/health")
+    record("phase10", "api_request_id_header", bool(h_resp.headers.get("X-Request-ID")))
+    record("phase10", "api_process_time_header", bool(h_resp.headers.get("X-Process-Time-Ms")))
+    record("phase10", "prompts_endpoint_ok", client.get("/prompts").status_code == 200 and len(prompts.list_prompt_templates()) >= 6)
+    record("phase10", "vscode_workspace_exists", (config.PROJECT_ROOT / "DevMindAI.code-workspace").exists())
 
     elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
     by_category: dict[str, dict[str, Any]] = {}

@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from src.agent import ask_devmind, transcribe_audio_bytes
 from src.export import export_chat_html, export_chat_json, export_chat_markdown
+from src.prompts import list_prompt_templates
 from src.config import (
     GEMINI_CHAT_MODEL,
     GEMINI_EMBEDDING_MODEL,
@@ -293,6 +294,17 @@ with st.sidebar:
             icon=":material/download:",
             width="stretch",
         )
+    with st.expander("Prompt templates", icon=":material/auto_awesome:", expanded=False):
+        for tpl in list_prompt_templates():
+            if st.button(
+                tpl["title"],
+                key=f"tpl_{tpl['id']}",
+                width="stretch",
+                disabled=not key_configured,
+                help=tpl["category"],
+            ):
+                state.pending_prompt = tpl["prompt"].strip()
+                st.rerun()
     st.divider()
     st.markdown("#### Document library")
     st.caption(f"{ready} indexed  ·  {pending} pending  ·  {stats['chunks']} stored chunks")
@@ -412,7 +424,18 @@ if not state.messages:
             ):
                 state.pending_prompt = question
 
+chat_search = ""
+if len(state.messages) >= 2:
+    chat_search = st.text_input(
+        "Filter conversation",
+        placeholder="Search this conversation…",
+        key="chat_search",
+        label_visibility="collapsed",
+    ).strip().lower()
+
 for msg in state.messages:
+    if chat_search and chat_search not in str(msg.get("content", "")).lower():
+        continue
     with st.chat_message(
         msg["role"], avatar=":material/person:" if msg["role"] == "user" else ":material/code:"
     ):

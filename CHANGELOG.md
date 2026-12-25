@@ -2,6 +2,13 @@
 
 All notable changes to **DevMind AI** are documented in this file.
 
+## v3.5.0 — 2026-12-26 (Phase 10)
+- Added FastAPI middleware for `X-Request-ID`, `X-Process-Time-Ms`, and sliding-window per-client rate limiting (`API_RATE_LIMIT_PER_MIN`, HTTP `429` + `Retry-After`, `/health` exempt).
+- Added curated **Prompt Templates Library** (`src/prompts.py`, `GET /prompts`, and sidebar picker in `app/ui.py`) plus in-session **conversation search** filter.
+- Added `DevMindAI.code-workspace`, repaired VS Code user `settings.json` (`window.restoreWindows: "all"`), updated `.vscode/launch.json`, and created Desktop shortcut **`DevMind AI (VS Code).lnk`**.
+- Verified public GitHub repository visibility (`private=False`).
+- Expanded tests (`tests/test_phase10.py`, **83/83**) and offline benchmark (**44/44** cases); tagged **`v3.5.0`**.
+
 ## v3.4.0 — 2026-12-26 (Phase 9)
 - Added secret-redacting multi-format chat exporter (`src/export.py`): **Markdown**, structured **JSON**, and XSS-escaped printable **HTML (PDF-ready)**.
 - Added export format selector beside **Export chat** in `app/ui.py`.

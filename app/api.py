@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
+import time
+from collections import defaultdict, deque
 from typing import Annotated, Any, Literal
+from uuid import uuid4
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -30,8 +35,50 @@ from src.rag import (
 app = FastAPI(
     title="DevMind AI API",
     description="Generative AI + LangGraph Agentic Routing + ChromaDB RAG + Voice + Playbooks backend",
-    version="3.1.0",
+    version="3.5.0",
 )
+
+RATE_LIMIT_PER_MIN = max(1, int(os.getenv("API_RATE_LIMIT_PER_MIN", "60") or 60))
+_RATE_WINDOW_SEC = 60.0
+_rate_buckets: dict[str, deque[float]] = defaultdict(deque)
+_rate_lock = threading.Lock()
+
+
+def reset_rate_limiter() -> None:
+    """Clear in-memory rate-limit counters (used in tests)."""
+    with _rate_lock:
+        _rate_buckets.clear()
+
+
+@app.middleware("http")
+async def request_context_and_rate_limit(request: Request, call_next):
+    request_id = request.headers.get("X-Request-ID") or uuid4().hex
+    started = time.perf_counter()
+
+    if request.url.path != "/health":
+        client_ip = request.client.host if request.client else "unknown"
+        now = time.monotonic()
+        with _rate_lock:
+            bucket = _rate_buckets[client_ip]
+            while bucket and now - bucket[0] > _RATE_WINDOW_SEC:
+                bucket.popleft()
+            if len(bucket) >= RATE_LIMIT_PER_MIN:
+                retry_after = max(1, int(_RATE_WINDOW_SEC - (now - bucket[0])))
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "Rate limit exceeded. Please wait before retrying."},
+                    headers={
+                        "X-Request-ID": request_id,
+                        "Retry-After": str(retry_after),
+                    },
+                )
+            bucket.append(now)
+
+    response = await call_next(request)
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    response.headers["X-Request-ID"] = request_id
+    response.headers["X-Process-Time-Ms"] = f"{elapsed_ms:.2f}"
+    return response
 
 
 class PlaybookStep(BaseModel):
@@ -232,6 +279,14 @@ def api_delete_playbook(name: str) -> dict[str, Any]:
     if not res["ok"]:
         raise HTTPException(status_code=404, detail=res["error"])
     return res
+
+
+@app.get("/prompts")
+def api_list_prompts(category: str | None = None) -> dict[str, Any]:
+    from src.prompts import list_prompt_templates
+
+    items = list_prompt_templates(category=category)
+    return {"count": len(items), "prompts": items}
 
 
 @app.post("/plan")

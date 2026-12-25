@@ -192,3 +192,11 @@ The earlier log below describes previous runs. The following checks apply to thi
   - Wired export format selector into `app/ui.py` sidebar.
   - Added `tests/test_phase9.py` (4 new tests) and expanded `evals/benchmark.py` (`36 → 40` cases).
   - Tagged release **`v3.4.0`** and pushed to GitHub.
+
+- [x] **Milestone 18: Phase 10 — API Hardening, Prompt Library, Chat Search & Permanent VS Code Setup (`v3.5.0`)**
+  - Verified `https://github.com/Harsh18-ux/DevMindAI` is **PUBLIC** (`private=False`, `default_branch=main`).
+  - Repaired corrupted `%APPDATA%\Code\User\settings.json` (backup saved as `.bak`), enabled `"window.restoreWindows": "all"`, created `DevMindAI.code-workspace`, updated `.vscode/launch.json` (5 run configs), added Desktop shortcut `DevMind AI (VS Code).lnk`, and opened the workspace in VS Code.
+  - Added FastAPI `X-Request-ID`, `X-Process-Time-Ms`, and sliding-window rate-limiting middleware (`app/api.py`, `version="3.5.0"`, `/health` exempt, HTTP `429` + `Retry-After`).
+  - Added curated `src/prompts.py` + `GET /prompts` + sidebar **Prompt templates** picker and **conversation search** filter in `app/ui.py`.
+  - Added `tests/test_phase10.py` (4 new tests) and expanded `evals/benchmark.py` (`40 → 44` cases).
+  - Tagged release **`v3.5.0`** and pushed to public GitHub.
