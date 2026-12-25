@@ -78,6 +78,7 @@ Hosted Gemini API weights are **not** retrained locally. Real computer-use assis
 | W1 (Daily) | 2026-12-26 | Phase 1 | 52/52 | 100.0% | 4/4 (100%) | 17-pin release guard passed; live desktop agent file/search/block/vision OK; 0 regressions |
 | W1 (Phase 2 + Voice) | 2026-12-26 | Phase 2 | 56/56 | 100.0% | 4/4 (100%) | Added diff-preview/backup/undo edits, confirmed PowerShell runner & Gemini voice input; 17 pins match |
 | W1 (Phases 2–4 v3.0) | 2026-12-26 | Phase 4 | 64/64 | 100.0% | 4/4 (100%) | Benchmark `22/22` (`41.74ms`), live multi-step planner OK, GUI wrapper, playbooks, Eval Dashboard, inline mic verified live |
+| W1 (Phase 5 v3.1) | 2026-12-26 | Phase 5 | 68/68 | 100.0% | 4/4 (100%) | Benchmark `28/28` (`127.11ms`); added `/transcribe`, `/playbooks`, `/plan`, `run_playbook()`, `docker-compose.yml` (compose exit 0) |
 | W2 | — | Phase 1 | — | — | — | — |
 | W3 | — | Phase 1 | — | — | — | — |
 | W4 | — | Phase 1 | — | — | — | — |

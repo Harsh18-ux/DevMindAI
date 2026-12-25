@@ -163,3 +163,13 @@ The earlier log below describes previous runs. The following checks apply to thi
   - Added local Eval & Telemetry Dashboard (`app/eval_dashboard.py` + `run_eval_dashboard.ps1`).
   - Added `tests/test_phase3_and_phase4.py` (8 new tests).
   - **Verified:** `eval_suite --live` → **`64/64` tests (`100.0%`)**, **`4/4` security (`100.0%`)**, **`22/22` benchmark (`100.0%`, `41.74ms`)**, Live API `True`, Screen `True (1280x720)`, live read-only planner `list_files → read_file` OK, `scripts/check_release.py` → `17 pins match`.
+
+- [x] **Milestone 14: Phase 5 — API Expansion, Playbook Runner & Docker Compose (`v3.1`)**
+  - Added `run_playbook()` in `src/planner.py` and `/run-playbook <name>` in `src/desktop_agent.py` CLI.
+  - Expanded FastAPI backend (`app/api.py`, `version="3.1.0"`) with:
+    - `POST /transcribe` (audio extension/size validation + Gemini transcription)
+    - `GET /playbooks`, `POST /playbooks`, `DELETE /playbooks/{name}` (secret-redacted CRUD)
+    - `POST /plan` (read-only LangGraph planner; mutating actions queued into `pending_approvals`)
+  - Added `docker-compose.yml` for one-command local UI/API deployment (`docker compose config --quiet` exit `0`).
+  - Expanded `evals/benchmark.py` with Phase 5 category (`22 → 28` cases) and added `tests/test_phase5_api_and_playbooks.py` (4 new tests).
+  - **Verified:** `eval_suite --live` → **`68/68` tests (`100.0%`)** in `35.506s`, **`4/4` security (`100.0%`)**, **`28/28` benchmark (`100.0%`, `127.11ms`)**, Live API `True`, Screen `True (1280x720)`, `scripts/check_release.py` → `17 pins match`, `docker compose config` → exit `0`.

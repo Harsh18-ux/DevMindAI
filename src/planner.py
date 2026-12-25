@@ -341,3 +341,65 @@ def run_plan(
             "summary": "",
             "error": msg,
         }
+
+
+def run_playbook(
+    name: str,
+    root: Path = PROJECT_ROOT,
+    playbooks_path: Path | None = None,
+) -> dict[str, Any]:
+    """Execute a saved playbook's read-only steps and queue mutating ones for approval."""
+    from src.playbooks import PLAYBOOKS_PATH, get_playbook
+
+    store_path = playbooks_path or PLAYBOOKS_PATH
+    pb = get_playbook(name, path=store_path)
+    if pb is None:
+        return {
+            "ok": False,
+            "playbook": name,
+            "steps": [],
+            "results": [],
+            "pending_approvals": [],
+            "summary": "",
+            "error": f"Playbook '{name}' not found.",
+        }
+
+    valid_steps = [
+        {"tool": str(s.get("tool", "")).strip(), "arg": str(s.get("arg", "")).strip()}
+        for s in (pb.get("steps") or [])[:MAX_PLAN_STEPS]
+        if str(s.get("tool", "")).strip() in _ALL_TOOLS
+    ]
+    if not valid_steps:
+        return {
+            "ok": False,
+            "playbook": pb["name"],
+            "steps": [],
+            "results": [],
+            "pending_approvals": [],
+            "summary": "",
+            "error": f"Playbook '{pb['name']}' contains no valid supported steps.",
+        }
+
+    state: PlannerState = {
+        "goal": pb.get("description") or f"Run playbook {pb['name']}",
+        "root": str(root.resolve()),
+        "steps": valid_steps,
+        "step_index": 0,
+        "results": [],
+        "pending_approvals": [],
+        "summary": "",
+        "error": None,
+    }
+    while should_continue(state) == "execute_step":
+        state.update(execute_step_node(state))
+    state.update(finalize_node(state))
+
+    return {
+        "ok": True,
+        "playbook": pb["name"],
+        "steps": valid_steps,
+        "results": state.get("results", []),
+        "pending_approvals": state.get("pending_approvals", []),
+        "summary": state.get("summary", ""),
+        "error": None,
+    }

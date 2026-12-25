@@ -98,6 +98,37 @@ def run_benchmark() -> dict[str, Any]:
     record("phase4", "gui_preview_validates_coords", not gui_actions.preview_gui_action("click", x="bad", y=10)["ok"])
     record("phase4", "gui_requires_approval", not gui_actions.execute_gui_action("click", approved=False, x=10, y=10)["ok"])
 
+    # Category 6: Phase 5 Playbook Runner & API Validation
+    missing_pb = planner.run_playbook("nonexistent_playbook_xyz")
+    record("phase5", "missing_playbook_rejected", not missing_pb["ok"])
+    with tempfile.TemporaryDirectory() as tmp:
+        pb_path = Path(tmp) / "playbooks.json"
+        playbooks.save_playbook(
+            "safe_check",
+            "Read-only check",
+            [{"tool": "list_files", "arg": ""}, {"tool": "run_command", "arg": "Write-Output 1"}],
+            path=pb_path,
+        )
+        with patch.object(planner, "get_llm", side_effect=RuntimeError("offline")):
+            pb_run = planner.run_playbook("safe_check", root=Path(tmp), playbooks_path=pb_path)
+        record(
+            "phase5",
+            "playbook_queues_mutating_steps",
+            pb_run["ok"] and len(pb_run["pending_approvals"]) == 1 and pb_run["results"][0]["status"] == "done",
+        )
+    from fastapi.testclient import TestClient
+    from app.api import app as fastapi_app
+
+    client = TestClient(fastapi_app)
+    record("phase5", "api_playbooks_list_ok", client.get("/playbooks").status_code == 200)
+    record(
+        "phase5",
+        "api_transcribe_rejects_txt",
+        client.post("/transcribe", files={"file": ("bad.txt", b"hi", "text/plain")}).status_code == 400,
+    )
+    record("phase5", "api_plan_rejects_empty", client.post("/plan", json={"goal": "   "}).status_code == 422)
+    record("phase5", "api_version_3_1", fastapi_app.version == "3.1.0")
+
     elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
     by_category: dict[str, dict[str, Any]] = {}
     for c in cases:

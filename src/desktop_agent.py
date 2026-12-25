@@ -782,6 +782,7 @@ def run_cli(root: Path = PROJECT_ROOT) -> int:
     print("  /screen <question>  Capture screen & analyze via Gemini Vision")
     print("  /plan <goal>        Run multi-step LangGraph planner (safe read + approvals)")
     print("  /playbooks          List reusable task playbooks")
+    print("  /run-playbook <nm>  Execute a saved playbook (safe read + approval queue)")
     print("  /gui                Check optional PyAutoGUI automation status")
     print("  /write <path>       Propose a file edit with diff preview + Y/n approval")
     print("  /backups            List recent file-edit undo backups")
@@ -934,6 +935,23 @@ def run_cli(root: Path = PROJECT_ROOT) -> int:
 
             for pb in list_playbooks():
                 print(f"  {pb['name']} — {pb.get('description', '')} ({len(pb.get('steps', []))} steps)")
+            continue
+        if raw.lower().startswith("/run-playbook "):
+            from src.planner import run_playbook
+
+            pb_name = raw[14:].strip()
+            print(f"Running playbook '{pb_name}' (mutating steps queued for approval)...")
+            res = run_playbook(pb_name, root=root)
+            if not res["ok"]:
+                print(f"[Error] {res['error']}")
+                continue
+            for r in res["results"]:
+                print(f"  Step {r['step']} [{r['tool']}] -> {r['status']}")
+            print(f"\nSummary:\n{res['summary']}\n")
+            if res["pending_approvals"]:
+                print("Pending actions awaiting manual approval:")
+                for item in res["pending_approvals"]:
+                    print(f"  - Step {item['step']}: {item['tool']} ({item['arg']})")
             continue
         if raw.lower() == "/gui":
             from src.gui_actions import get_gui_status

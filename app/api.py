@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from src.agent import ask_devmind
+from src.agent import MAX_AUDIO_BYTES, ask_devmind, transcribe_audio_bytes
 from src.config import (
     GEMINI_CHAT_MODEL,
     GEMINI_EMBEDDING_MODEL,
@@ -29,9 +29,27 @@ from src.rag import (
 
 app = FastAPI(
     title="DevMind AI API",
-    description="Generative AI + LangGraph Agentic Routing + ChromaDB RAG backend",
-    version="2.0.0",
+    description="Generative AI + LangGraph Agentic Routing + ChromaDB RAG + Voice + Playbooks backend",
+    version="3.1.0",
 )
+
+
+class PlaybookStep(BaseModel):
+    tool: str = Field(..., min_length=1, max_length=64)
+    arg: str = Field(default="", max_length=1000)
+
+
+class PlaybookRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    name: str = Field(..., min_length=2, max_length=60)
+    description: str = Field(default="", max_length=500)
+    steps: list[PlaybookStep] = Field(..., min_length=1, max_length=10)
+    tags: list[str] = Field(default_factory=list, max_length=10)
+
+
+class PlanRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    goal: str = Field(..., min_length=1, max_length=1000)
 
 
 class ChatMessage(BaseModel):
@@ -158,3 +176,70 @@ def ask(payload: AskRequest) -> AskResponse:
     if result["error"]:
         raise HTTPException(status_code=_error_status(result.get("error_kind")), detail=result["error"])
     return AskResponse(**result)
+
+
+_ALLOWED_AUDIO_EXTENSIONS = {".wav", ".mp3", ".m4a", ".ogg", ".webm", ".flac"}
+
+
+@app.post("/transcribe")
+def transcribe(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Audio filename is required.")
+    ext = os.path.splitext(file.filename)[1].lower()
+    if ext not in _ALLOWED_AUDIO_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported audio type '{ext}'. Allowed: {', '.join(sorted(_ALLOWED_AUDIO_EXTENSIONS))}.",
+        )
+    content = file.file.read(MAX_AUDIO_BYTES + 1)
+    if len(content) > MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=413, detail="Uploaded audio exceeds maximum size limit.")
+    mime_type = file.content_type or f"audio/{ext.lstrip('.')}"
+    result = transcribe_audio_bytes(content, mime_type=mime_type)
+    if not result["ok"]:
+        raise HTTPException(status_code=400, detail=result["error"])
+    return result
+
+
+@app.get("/playbooks")
+def api_list_playbooks() -> dict[str, Any]:
+    from src.playbooks import list_playbooks
+
+    items = list_playbooks()
+    return {"count": len(items), "playbooks": items}
+
+
+@app.post("/playbooks")
+def api_save_playbook(payload: PlaybookRequest) -> dict[str, Any]:
+    from src.playbooks import save_playbook
+
+    res = save_playbook(
+        name=payload.name,
+        description=payload.description,
+        steps=[s.model_dump() for s in payload.steps],
+        tags=payload.tags,
+    )
+    if not res["ok"]:
+        raise HTTPException(status_code=400, detail=res["error"])
+    return res
+
+
+@app.delete("/playbooks/{name}")
+def api_delete_playbook(name: str) -> dict[str, Any]:
+    from src.playbooks import delete_playbook
+
+    res = delete_playbook(name)
+    if not res["ok"]:
+        raise HTTPException(status_code=404, detail=res["error"])
+    return res
+
+
+@app.post("/plan")
+def api_run_plan(payload: PlanRequest) -> dict[str, Any]:
+    """Run read-only planning steps; mutating actions are always queued for approval."""
+    from src.planner import run_plan
+
+    res = run_plan(payload.goal)
+    if not res["ok"]:
+        raise HTTPException(status_code=400, detail=res["error"])
+    return res

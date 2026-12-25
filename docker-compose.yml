@@ -1,0 +1,32 @@
+services:
+  devmind-ui:
+    build: .
+    image: devmind-ai:latest
+    container_name: devmind-ui
+    ports:
+      - "127.0.0.1:8501:8501"
+    env_file:
+      - .env
+    volumes:
+      - devmind-pdfs:/app/data
+      - devmind-index:/app/chroma_db
+    restart: unless-stopped
+
+  devmind-api:
+    build: .
+    image: devmind-ai:latest
+    container_name: devmind-api
+    profiles: ["api"]
+    command: ["uvicorn", "app.api:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - .env
+    volumes:
+      - devmind-pdfs:/app/data
+      - devmind-index:/app/chroma_db
+    restart: unless-stopped
+
+volumes:
+  devmind-pdfs:
+  devmind-index:
