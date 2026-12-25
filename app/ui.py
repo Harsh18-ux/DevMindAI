@@ -244,28 +244,28 @@ with st.sidebar:
             width="stretch",
         )
     st.divider()
-    with st.expander("Voice input", icon=":material/mic:", expanded=False):
-        st.caption("Speak your question and DevMind AI will transcribe it and reply.")
-        if state.voice_error:
-            st.warning(state.voice_error)
-            state.voice_error = None
-        recorded = st.audio_input(
-            "Record your question",
-            key=f"voice_{state.voice_version}",
-            disabled=not key_configured,
-            label_visibility="collapsed",
-        )
-        if recorded is not None:
-            audio_bytes = recorded.getvalue()
-            mime_type = getattr(recorded, "type", None) or "audio/wav"
-            with st.spinner("Transcribing your voice…"):
-                tx = transcribe_audio_bytes(audio_bytes, mime_type=mime_type)
-            state.voice_version += 1
-            if tx["ok"]:
-                state.pending_prompt = tx["text"]
-            else:
-                state.voice_error = tx["error"]
-                st.rerun()
+    st.markdown("#### Voice input")
+    st.caption("Speak your question and DevMind AI will transcribe it and reply.")
+    if state.voice_error:
+        st.warning(state.voice_error)
+        state.voice_error = None
+    recorded = st.audio_input(
+        "Record your question",
+        key=f"voice_{state.voice_version}",
+        disabled=not key_configured,
+        label_visibility="collapsed",
+    )
+    if recorded is not None:
+        audio_bytes = recorded.getvalue()
+        mime_type = getattr(recorded, "type", None) or "audio/wav"
+        with st.spinner("Transcribing your voice…"):
+            tx = transcribe_audio_bytes(audio_bytes, mime_type=mime_type)
+        state.voice_version += 1
+        if tx["ok"]:
+            state.pending_prompt = tx["text"]
+        else:
+            state.voice_error = tx["error"]
+            st.rerun()
     st.divider()
     st.markdown("#### Document library")
     st.caption(f"{ready} indexed  ·  {pending} pending  ·  {stats['chunks']} stored chunks")
