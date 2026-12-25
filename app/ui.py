@@ -73,7 +73,6 @@ st.markdown(
 state = st.session_state
 state.setdefault("messages", [])
 state.setdefault("upload_version", 0)
-state.setdefault("voice_version", 0)
 state.setdefault("voice_error", None)
 state.setdefault("notices", [])
 state.setdefault("pending_prompt", None)
@@ -244,29 +243,6 @@ with st.sidebar:
             width="stretch",
         )
     st.divider()
-    st.markdown("#### Voice input")
-    st.caption("Speak your question and DevMind AI will transcribe it and reply.")
-    if state.voice_error:
-        st.warning(state.voice_error)
-        state.voice_error = None
-    recorded = st.audio_input(
-        "Record your question",
-        key=f"voice_{state.voice_version}",
-        disabled=not key_configured,
-        label_visibility="collapsed",
-    )
-    if recorded is not None:
-        audio_bytes = recorded.getvalue()
-        mime_type = getattr(recorded, "type", None) or "audio/wav"
-        with st.spinner("Transcribing your voice…"):
-            tx = transcribe_audio_bytes(audio_bytes, mime_type=mime_type)
-        state.voice_version += 1
-        if tx["ok"]:
-            state.pending_prompt = tx["text"]
-        else:
-            state.voice_error = tx["error"]
-            st.rerun()
-    st.divider()
     st.markdown("#### Document library")
     st.caption(f"{ready} indexed  ·  {pending} pending  ·  {stats['chunks']} stored chunks")
     for level, message in state.notices:
@@ -401,8 +377,41 @@ for msg in state.messages:
             _render_citations(msg["citations"])
             _render_sources(msg["sources"], msg["standalone_query"], msg["original_query"])
 
-typed = st.chat_input("Ask about your code or documents…", max_chars=8000, disabled=not key_configured)
-prompt = state.pending_prompt or typed
+if state.voice_error:
+    st.warning(state.voice_error)
+    state.voice_error = None
+
+typed = st.chat_input(
+    "Ask about your code or documents…",
+    max_chars=8000,
+    accept_audio=True,
+    audio_sample_rate=16000,
+    disabled=not key_configured,
+)
+prompt = state.pending_prompt
+if typed is not None:
+    if isinstance(typed, str):
+        typed_text = typed.strip()
+        audio_file = None
+    else:
+        typed_text = (getattr(typed, "text", "") or "").strip()
+        audio_file = getattr(typed, "audio", None)
+
+    if audio_file is not None:
+        audio_bytes = audio_file.getvalue()
+        mime_type = getattr(audio_file, "type", None) or "audio/wav"
+        with st.spinner("Transcribing your voice…"):
+            tx = transcribe_audio_bytes(audio_bytes, mime_type=mime_type)
+        if tx["ok"]:
+            prompt = f"{typed_text}\n\n{tx['text']}".strip() if typed_text else tx["text"]
+        else:
+            state.voice_error = tx["error"]
+            prompt = typed_text or None
+            if not prompt:
+                st.rerun()
+    elif typed_text:
+        prompt = typed_text
+
 if prompt and prompt.strip():
     state.pending_prompt = None
     _run_chat_turn(prompt.strip())
