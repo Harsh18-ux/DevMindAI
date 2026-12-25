@@ -129,6 +129,15 @@ def run_benchmark() -> dict[str, Any]:
     record("phase5", "api_plan_rejects_empty", client.post("/plan", json={"goal": "   "}).status_code == 422)
     record("phase5", "api_version_3_1", fastapi_app.version == "3.1.0")
 
+    # Category 7: Phase 6 RAG Quality & Speech Formatting
+    from evals.rag_eval import run_rag_eval
+
+    rag_res = run_rag_eval(k=2)
+    record("phase6", "rag_hit_at_2_perfect", rag_res["hit_at_k"] == 1.0, str(rag_res.get("error", "")))
+    record("phase6", "rag_citation_precision", rag_res["citation_precision"] == 1.0)
+    record("phase6", "rag_zero_hallucination", bool(rag_res["zero_hallucination"]))
+    record("phase6", "rag_eval_overall_ok", bool(rag_res["ok"]))
+
     elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
     by_category: dict[str, dict[str, Any]] = {}
     for c in cases:

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import re
 import sys
 from datetime import datetime
 from html import escape
@@ -136,6 +138,57 @@ def _render_sources(
                 unsafe_allow_html=True,
             )
             st.text(content_preview)
+
+
+def _strip_markdown_for_speech(text: str, max_chars: int = 2000) -> str:
+    """Clean Markdown formatting so browser text-to-speech reads answers naturally."""
+    cleaned = re.sub(r"```[\s\S]*?```", " Code block omitted. ", text or "")
+    cleaned = re.sub(r"`([^`]+)`", r"\1", cleaned)
+    cleaned = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", cleaned)
+    cleaned = re.sub(r"[#*_>~]+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:max_chars]
+
+
+def _render_read_aloud(text: str) -> None:
+    """Render a zero-dependency browser Web Speech API Listen/Stop button."""
+    spoken = _strip_markdown_for_speech(text)
+    if not spoken:
+        return
+    payload = json.dumps(spoken)
+    html = f"""
+    <div style="display:flex;gap:8px;align-items:center;font-family:system-ui,sans-serif;margin:2px 0;">
+      <button id="playBtn" style="background:#141f2e;color:#78efd6;border:1px solid #304055;border-radius:7px;padding:4px 10px;font-size:12px;font-weight:600;cursor:pointer;">
+        &#128266; Listen
+      </button>
+      <button id="stopBtn" style="background:#141f2e;color:#b4c2d4;border:1px solid #304055;border-radius:7px;padding:4px 10px;font-size:12px;cursor:pointer;">
+        &#9209; Stop
+      </button>
+      <span id="status" style="color:#8ea0b5;font-size:11px;"></span>
+    </div>
+    <script>
+      const text = {payload};
+      const statusEl = document.getElementById("status");
+      document.getElementById("playBtn").onclick = () => {{
+        if (!("speechSynthesis" in window)) {{
+          statusEl.textContent = "Speech not supported in this browser.";
+          return;
+        }}
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.rate = 1.0;
+        u.onstart = () => statusEl.textContent = "Speaking...";
+        u.onend = () => statusEl.textContent = "";
+        u.onerror = () => statusEl.textContent = "Could not play audio.";
+        window.speechSynthesis.speak(u);
+      }};
+      document.getElementById("stopBtn").onclick = () => {{
+        if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+        statusEl.textContent = "";
+      }};
+    </script>
+    """
+    st.iframe(html, height=40)
 
 
 def _export_chat_markdown(messages: list[dict[str, Any]]) -> str:
@@ -376,6 +429,8 @@ for msg in state.messages:
         if msg["role"] == "assistant":
             _render_citations(msg["citations"])
             _render_sources(msg["sources"], msg["standalone_query"], msg["original_query"])
+            if not msg.get("error"):
+                _render_read_aloud(msg["content"])
 
 if state.voice_error:
     st.warning(state.voice_error)

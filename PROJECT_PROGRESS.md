@@ -173,3 +173,10 @@ The earlier log below describes previous runs. The following checks apply to thi
   - Added `docker-compose.yml` for one-command local UI/API deployment (`docker compose config --quiet` exit `0`).
   - Expanded `evals/benchmark.py` with Phase 5 category (`22 → 28` cases) and added `tests/test_phase5_api_and_playbooks.py` (4 new tests).
   - **Verified:** `eval_suite --live` → **`68/68` tests (`100.0%`)** in `35.506s`, **`4/4` security (`100.0%`)**, **`28/28` benchmark (`100.0%`, `127.11ms`)**, Live API `True`, Screen `True (1280x720)`, `scripts/check_release.py` → `17 pins match`, `docker compose config` → exit `0`.
+
+- [x] **Milestone 15: Phase 6 — Read Aloud Voice Reply, RAG Quality Eval & Windows Packaging (`v3.2`)**
+  - Added zero-dependency **Listen / Stop** Read Aloud control (`_strip_markdown_for_speech()` + Web Speech API via `st.iframe`) on assistant messages in `app/ui.py` (fixed Streamlit 1.69 deprecation from `components.v1.html` → `st.iframe`).
+  - Added deterministic RAG quality harness `evals/rag_eval.py` measuring `Hit@2` (`100.0%`), `CitationPrecision` (`100.0%`), and `ZeroHallucination` (`True`).
+  - Added `scripts/build_desktop_exe.ps1` (optional PyInstaller standalone Windows `.exe` builder excluding secrets/data/logs).
+  - Expanded `evals/benchmark.py` with Phase 6 category (`28 → 32` cases) and added `tests/test_phase6.py` (3 new tests).
+  - **Verified:** `rag_eval` → `ok=True | Hit@2=100.0% | CitationPrecision=100.0% | ZeroHallucination=True`; `eval_suite --live` → **`71/71` tests (`100.0%`)** in `25.886s`, **`4/4` security (`100.0%`)**, **`32/32` benchmark (`100.0%`, `717.01ms`)**, `scripts/check_release.py` → `17 pins match`.
