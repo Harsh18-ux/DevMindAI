@@ -16,6 +16,7 @@ import streamlit as st
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from src.agent import ask_devmind, transcribe_audio_bytes
+from src.export import export_chat_html, export_chat_json, export_chat_markdown
 from src.config import (
     GEMINI_CHAT_MODEL,
     GEMINI_EMBEDDING_MODEL,
@@ -192,23 +193,7 @@ def _render_read_aloud(text: str) -> None:
 
 
 def _export_chat_markdown(messages: list[dict[str, Any]]) -> str:
-    lines = [
-        "# DevMind AI Conversation Export",
-        f"_Exported: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}_",
-        "",
-    ]
-    for msg in messages:
-        role_label = "User" if msg["role"] == "user" else f"DevMind AI ({msg.get('mode', 'Assistant')})"
-        lines.append(f"## {role_label}")
-        if msg.get("retrieval_error"):
-            lines.append(f"> Search unavailable — {msg['retrieval_error']}")
-        lines.append(msg.get("content", ""))
-        cits = msg.get("citations") or []
-        if cits:
-            labels = ", ".join(c.get("label", "") for c in cits if c.get("label"))
-            lines.append(f"\n**Citations:** {labels}")
-        lines.append("")
-    return "\n".join(lines)
+    return export_chat_markdown(messages)
 
 
 def _run_chat_turn(prompt: str) -> None:
@@ -287,11 +272,24 @@ with st.sidebar:
         state.pending_prompt = None
         st.rerun()
     if state.messages:
+        export_fmt = st.selectbox(
+            "Export format",
+            ["Markdown", "JSON", "HTML (PDF-ready)"],
+            key="export_fmt",
+            label_visibility="collapsed",
+        )
+        stamp = f"{datetime.now():%Y%m%d_%H%M}"
+        if export_fmt == "JSON":
+            data, mime, fname = export_chat_json(state.messages), "application/json", f"devmind_{stamp}.json"
+        elif export_fmt == "HTML (PDF-ready)":
+            data, mime, fname = export_chat_html(state.messages), "text/html", f"devmind_{stamp}.html"
+        else:
+            data, mime, fname = export_chat_markdown(state.messages), "text/markdown", f"devmind_{stamp}.md"
         st.download_button(
             "Export chat",
-            data=_export_chat_markdown(state.messages),
-            mime="text/markdown",
-            file_name=f"devmind_{datetime.now():%Y%m%d_%H%M}.md",
+            data=data,
+            mime=mime,
+            file_name=fname,
             icon=":material/download:",
             width="stretch",
         )

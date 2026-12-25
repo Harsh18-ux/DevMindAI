@@ -152,6 +152,21 @@ def run_benchmark() -> dict[str, Any]:
     record("phase7_8", "secret_extension_sweep", all(da.is_secret_path(Path(p)) for p in secret_sweep))
     record("phase7_8", "docs_and_license_present", all((config.PROJECT_ROOT / f).exists() for f in ("LICENSE", "CONTRIBUTING.md", "CHANGELOG.md", "docs/ARCHITECTURE.md")))
 
+    # Category 9: Phase 9 Multi-Format Export Safety
+    from src import export
+
+    sample_msgs = [
+        {"role": "user", "content": f"<script>x</script> {dummy}"},
+        {"role": "assistant", "mode": "RAG + Agent", "content": "Ok [doc.pdf, p.1].", "citations": [{"source": "doc.pdf", "page": 1, "label": "doc.pdf, p.1"}]},
+    ]
+    exp_md = export.export_chat_markdown(sample_msgs)
+    exp_json = export.export_chat_json(sample_msgs)
+    exp_html = export.export_chat_html(sample_msgs)
+    record("phase9", "export_md_redacts", dummy not in exp_md and "doc.pdf, p.1" in exp_md)
+    record("phase9", "export_json_redacts", dummy not in exp_json and '"version": "3.4.0"' in exp_json)
+    record("phase9", "export_html_escapes_xss", "<script>" not in exp_html and "&lt;script&gt;" in exp_html)
+    record("phase9", "export_html_redacts", dummy not in exp_html)
+
     elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
     by_category: dict[str, dict[str, Any]] = {}
     for c in cases:

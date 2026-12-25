@@ -2,6 +2,12 @@
 
 All notable changes to **DevMind AI** are documented in this file.
 
+## v3.4.0 — 2026-12-26 (Phase 9)
+- Added secret-redacting multi-format chat exporter (`src/export.py`): **Markdown**, structured **JSON**, and XSS-escaped printable **HTML (PDF-ready)**.
+- Added export format selector beside **Export chat** in `app/ui.py`.
+- Expanded tests (`tests/test_phase9.py`, **79/79** total) and offline benchmark (**40/40** cases).
+- Tagged official GitHub release **`v3.4.0`**.
+
 ## v3.3.0 — 2026-12-26 (Phases 7 & 8)
 - Added secret-redacting request telemetry (`src/telemetry.py`) wired into `ask_devmind()` and the local Eval & Telemetry Dashboard.
 - Added `docs/ARCHITECTURE.md`, `LICENSE` (MIT), `CONTRIBUTING.md`, and `CHANGELOG.md`.

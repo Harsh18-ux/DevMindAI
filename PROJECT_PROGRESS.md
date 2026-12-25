@@ -186,3 +186,9 @@ The earlier log below describes previous runs. The following checks apply to thi
   - Added `docs/ARCHITECTURE.md`, `LICENSE` (MIT), `CONTRIBUTING.md`, and `CHANGELOG.md`.
   - Added `tests/test_phase7_and_phase8.py` (telemetry redaction/corruption resilience, citation-spoofing prompt-injection regression, secret-extension sweep, playbook validation, release docs) and expanded `evals/benchmark.py` (`32 → 36` cases).
   - **Verified:** `eval_suite --live` → **`75/75` tests (`100.0%`)** in `22.364s`, **`4/4` security (`100.0%`)**, **`36/36` benchmark (`100.0%`, `605.54ms`)**, Live API `True`, Screen `True (1280x720)`, `scripts/check_release.py` → `17 pins match`.
+
+- [x] **Milestone 17: Phase 9 — Multi-Format Chat Export & Official Release Tag (`v3.4.0`)**
+  - Added `src/export.py` with secret-redacted **Markdown**, structured **JSON**, and XSS-escaped printable **HTML (PDF-ready)** exports (zero new dependencies).
+  - Wired export format selector into `app/ui.py` sidebar.
+  - Added `tests/test_phase9.py` (4 new tests) and expanded `evals/benchmark.py` (`36 → 40` cases).
+  - Tagged release **`v3.4.0`** and pushed to GitHub.

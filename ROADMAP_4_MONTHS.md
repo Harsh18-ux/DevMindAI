@@ -81,6 +81,7 @@ Hosted Gemini API weights are **not** retrained locally. Real computer-use assis
 | W1 (Phase 5 v3.1) | 2026-12-26 | Phase 5 | 68/68 | 100.0% | 4/4 (100%) | Benchmark `28/28` (`127.11ms`); added `/transcribe`, `/playbooks`, `/plan`, `run_playbook()`, `docker-compose.yml` (compose exit 0) |
 | W1 (Phase 6 v3.2) | 2026-12-26 | Phase 6 | 71/71 | 100.0% | 4/4 (100%) | Benchmark `32/32` (`717.01ms`); RAG Eval `Hit@2=100%`, `CitationPrecision=100%`, `ZeroHallucination=True`; Read Aloud (`st.iframe`) & PyInstaller script added |
 | W1 (Phases 7–8 v3.3) | 2026-12-26 | Phase 8 | 75/75 | 100.0% | 4/4 (100%) | Benchmark `36/36` (`605.54ms`); added `src/telemetry.py`, Telemetry dashboard tab, `docs/ARCHITECTURE.md`, `LICENSE`, `CONTRIBUTING.md`, `CHANGELOG.md` |
+| W1 (Phase 9 v3.4.0) | 2026-12-26 | Phase 9 | 79/79 | 100.0% | 4/4 (100%) | Benchmark `40/40`; added Markdown/JSON/printable HTML exporter (`src/export.py`), tagged release `v3.4.0` |
 | W2 | — | Phase 1 | — | — | — | — |
 | W3 | — | Phase 1 | — | — | — | — |
 | W4 | — | Phase 1 | — | — | — | — |
