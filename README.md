@@ -6,7 +6,7 @@
 [![Live Demo](https://img.shields.io/badge/demo-Streamlit%20Cloud-ff4b4b)](https://devmindai-harsh.streamlit.app/)
 
 Ask software engineering questions, search a PDF library with **hybrid dense + lexical (RRF) retrieval**, and inspect the verified pages behind every answer. **DevMind AI** includes:
-- **Live Cloud UI** ([https://devmindai-harsh.streamlit.app/](https://devmindai-harsh.streamlit.app/)) with native **voice input**, **Listen/Stop read-aloud**, prompt templates, chat search, bookmarks, `👍/👎` feedback, and **Markdown / JSON / printable HTML** exports.
+- **Live Cloud UI** ([https://devmindai-harsh.streamlit.app/](https://devmindai-harsh.streamlit.app/)) with native **voice input**, **Listen/Stop read-aloud**, prompt templates, chat search, bookmarks, response feedback, and **Markdown / JSON / printable HTML** exports.
 - **Multi-User Web SPA** (`http://127.0.0.1:8000/web` via `.\run_web_app.ps1`) with SQLite **user accounts**, **per-workspace isolated PDFs & ChromaDB indexes**, and **SSE token streaming** (`POST /ask/stream`).
 - **Windows Local Desktop Agent** (`.\run_desktop_agent.ps1`) with sandboxed file read/search, Gemini Vision `/screen`, diff-preview `/write` + `/undo`, blocklist-protected `/run`, multi-step LangGraph `/plan`, reusable `/playbooks`, and optional PyAutoGUI `/gui`.
 
