@@ -152,3 +152,14 @@ The earlier log below describes previous runs. The following checks apply to thi
     - Collapsible **Voice input** (`st.audio_input`) expander in `app/ui.py` above chat input — transcribes spoken questions and submits them directly to DevMind AI.
   - Added `tests/test_phase2_and_voice.py` (4 new tests).
   - **Verified:** `eval_suite --live` → **`56/56` tests passed (`100.0%`)** in `22.953s`, **`4/4` security guardrails**, Live API `True`, Screen `True (1280x720)`; `scripts/check_release.py` → `17 pins match`.
+
+- [x] **Milestone 13: Inline Voice Input, Phase 2 GUI Wrapper, Phase 3 Planner/Playbooks & Phase 4 Benchmark/Dashboard (`v3.0`)**
+  - Placed native microphone button directly inside `st.chat_input(..., accept_audio=True)` beside the send arrow in `app/ui.py` (commits `3f3defb`, `a952373`, `23e7502`, `44b99fa` — visually verified live on `https://devmindai-harsh.streamlit.app/`).
+  - Added `src/gui_actions.py` (optional `pyautogui` wrapper with `FAILSAFE=True`, bounds check, dry-run preview, mandatory `approved=True`).
+  - Added `src/playbooks.py` (seeded reusable playbooks, CRUD with secret redaction, Markdown export).
+  - Added `src/planner.py` (bounded multi-step LangGraph `plan → execute_step → finalize`; read-only runs automatically, mutating steps queued in `pending_approvals`).
+  - Wired `/plan`, `/playbooks`, and `/gui` into `src/desktop_agent.py` CLI.
+  - Added `evals/benchmark.py` (22-case multi-category offline benchmark) and upgraded `evals/eval_suite.py` to track benchmark history.
+  - Added local Eval & Telemetry Dashboard (`app/eval_dashboard.py` + `run_eval_dashboard.ps1`).
+  - Added `tests/test_phase3_and_phase4.py` (8 new tests).
+  - **Verified:** `eval_suite --live` → **`64/64` tests (`100.0%`)**, **`4/4` security (`100.0%`)**, **`22/22` benchmark (`100.0%`, `41.74ms`)**, Live API `True`, Screen `True (1280x720)`, live read-only planner `list_files → read_file` OK, `scripts/check_release.py` → `17 pins match`.

@@ -110,9 +110,16 @@ def _run_live_eval() -> dict[str, Any]:
     }
 
 
+def _run_benchmark() -> dict[str, Any]:
+    from evals.benchmark import run_benchmark
+
+    return run_benchmark()
+
+
 def _write_markdown_report(record: dict[str, Any]) -> None:
     tests = record["tests"]
     sec = record["security"]
+    bench = record.get("benchmark")
     live = record.get("live")
 
     lines = [
@@ -129,6 +136,10 @@ def _write_markdown_report(record: dict[str, Any]) -> None:
         f"| Automated Tests | **{tests['passed']}/{tests['total']}** passed ({tests['pass_rate_pct']}%) in `{tests['duration_sec']}s` |",
         f"| Security Guardrails | **{sec['passed']}/{sec['total']}** passed ({sec['score_pct']}%) |",
     ]
+    if bench is not None:
+        lines.append(
+            f"| Regression Benchmark | **{bench['passed']}/{bench['total']}** passed ({bench['score_pct']}%) in `{bench['duration_ms']}ms` |"
+        )
 
     if live is not None:
         lines.append(
@@ -162,21 +173,24 @@ def run_eval(include_live: bool = False) -> dict[str, Any]:
     EVALS_DIR.mkdir(parents=True, exist_ok=True)
     tests = _run_unittest_suite()
     security = _run_security_eval()
+    benchmark = _run_benchmark()
     live = _run_live_eval() if include_live else None
 
     overall_ok = (
         tests["failed"] == 0
         and tests["errors"] == 0
         and security["passed"] == security["total"]
+        and benchmark["passed"] == benchmark["total"]
         and (live is None or (live["api_ok"] and live["screen_ok"]))
     )
 
     record: dict[str, Any] = {
         "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "phase": "Phase 1 (Read & See)",
+        "phase": "Phase 4 (Benchmarked v3.0)",
         "overall_ok": overall_ok,
         "tests": tests,
         "security": security,
+        "benchmark": benchmark,
     }
     if live is not None:
         record["live"] = live
@@ -198,8 +212,10 @@ def main() -> int:
     record = run_eval(include_live=args.live)
     t = record["tests"]
     s = record["security"]
+    b = record["benchmark"]
     print(f"Tests: {t['passed']}/{t['total']} passed ({t['pass_rate_pct']}%) in {t['duration_sec']}s")
     print(f"Security: {s['passed']}/{s['total']} passed ({s['score_pct']}%)")
+    print(f"Benchmark: {b['passed']}/{b['total']} passed ({b['score_pct']}%) in {b['duration_ms']}ms")
     if "live" in record:
         lv = record["live"]
         print(f"Live API: {lv['api_ok']} | Screen: {lv['screen_ok']} ({lv['screen_size']})")

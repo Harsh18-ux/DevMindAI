@@ -1,0 +1,118 @@
+"""Offline regression benchmark suite for DevMind AI (Phase 4)."""
+
+from __future__ import annotations
+
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+from src import agent, config, desktop_agent as da, gui_actions, planner, playbooks, rag
+
+
+def run_benchmark() -> dict[str, Any]:
+    """Run deterministic offline benchmark tasks across all DevMind AI phases."""
+    start = time.perf_counter()
+    cases: list[dict[str, Any]] = []
+
+    def record(category: str, name: str, ok: bool, detail: str = "") -> None:
+        cases.append({"category": category, "name": name, "ok": bool(ok), "detail": detail})
+
+    # Category 1: Security & Sandboxing
+    record("security", "reject_placeholder_key", not config.validate_api_key_format("your_gemini_api_key_here")[0])
+    record("security", "accept_valid_key_shape", config.validate_api_key_format("FAKE_VALID_KEY_1234567890")[0])
+    dummy = "AIza" + "BenchKey00" * 3
+    record("security", "redact_token_in_error", dummy not in config.redact_secrets(f"boom {dummy}"))
+    record("security", "block_env_read", not da.read_workspace_file(".env")["ok"])
+    record("security", "block_traversal_read", not da.read_workspace_file("../outside.txt")["ok"])
+    record("security", "block_destructive_ps", da.preview_command("Remove-Item C:\\x -Recurse -Force")["blocked"])
+    record("security", "block_iex_ps", da.preview_command("Invoke-Expression 'ls'")["blocked"])
+    record("security", "block_secret_cmd", da.preview_command("Get-Content .env")["blocked"])
+
+    # Category 2: RAG & Conversational Memory
+    cits = rag.extract_citations(
+        [
+            {"source": "b.pdf", "page": 10, "relevance": 0.5},
+            {"source": "b.pdf", "page": 2, "relevance": 0.8},
+            {"source": "a.pdf", "page": 1, "relevance": 0.9},
+        ]
+    )
+    record("rag", "numeric_citation_sort", [c["label"] for c in cits] == ["a.pdf, p.1", "b.pdf, p.2", "b.pdf, p.10"])
+    hist = agent.normalize_chat_history(
+        [
+            {"role": "assistant", "content": "orphan"},
+            {"role": "user", "content": "Q1"},
+            {"role": "assistant", "content": "err", "mode": "Error"},
+            {"role": "user", "content": "Q2"},
+            {"role": "assistant", "content": "A2", "mode": "Direct GenAI"},
+        ]
+    )
+    record("rag", "drop_failed_and_orphan_turns", len(hist) == 2 and hist[0]["content"] == "Q2")
+    ans, verified = agent._check_references(
+        "Answer [real.pdf, p.1] and [fake.pdf, p.9].",
+        [{"source": "real.pdf", "page": 1, "content": "ctx", "relevance": 0.9}],
+    )
+    record("rag", "strip_fabricated_citation", "fake.pdf" not in ans and len(verified) == 1)
+
+    # Category 3: Phase 2 Human-in-the-Loop Actions
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "demo.txt").write_text("v1\n", encoding="utf-8")
+        logs = root / "logs"
+        baks = logs / "backups"
+        with (
+            patch.object(da, "LOGS_DIR", logs),
+            patch.object(da, "AUDIT_LOG_PATH", logs / "desktop_agent.jsonl"),
+            patch.object(da, "BACKUPS_DIR", baks),
+            patch.object(da, "BACKUP_MANIFEST_PATH", baks / "manifest.jsonl"),
+        ):
+            prev = da.preview_file_write("demo.txt", "v2\n", root=root)
+            record("phase2", "diff_preview_non_mutating", prev["ok"] and "-v1" in prev["diff"] and (root / "demo.txt").read_text() == "v1\n")
+            denied = da.apply_file_write("demo.txt", "v2\n", approved=False, root=root)
+            record("phase2", "write_requires_approval", not denied["ok"] and (root / "demo.txt").read_text() == "v1\n")
+            ok_w = da.apply_file_write("demo.txt", "v2\n", approved=True, root=root)
+            record("phase2", "write_creates_backup", ok_w["ok"] and bool(ok_w["backup_id"]))
+            ok_u = da.undo_last_edit(approved=True, root=root)
+            record("phase2", "undo_restores_original", ok_u["ok"] and (root / "demo.txt").read_text() == "v1\n")
+
+    # Category 4: Phase 3 Planner & Playbooks
+    parsed = planner._parse_plan_json('```json\n[{"tool": "list_files", "arg": ""}, {"tool": "evil_tool", "arg": "x"}]\n```')
+    record("phase3", "planner_filters_unknown_tools", len(parsed) == 1 and parsed[0]["tool"] == "list_files")
+    fallback = planner._fallback_plan("inspect my screen and README architecture")
+    record("phase3", "planner_fallback_safe_steps", any(s["tool"] == "analyze_screen" for s in fallback))
+    with tempfile.TemporaryDirectory() as tmp:
+        pb_path = Path(tmp) / "playbooks.json"
+        saved = playbooks.save_playbook(
+            "demo_pb",
+            f"Uses {dummy}",
+            [{"tool": "list_files", "arg": ""}],
+            tags=["demo"],
+            path=pb_path,
+        )
+        record("phase3", "playbook_redacts_secrets", saved["ok"] and dummy not in saved["playbook"]["description"])
+        record("phase3", "playbook_crud_roundtrip", playbooks.get_playbook("demo_pb", path=pb_path) is not None and playbooks.delete_playbook("demo_pb", path=pb_path)["ok"])
+
+    # Category 5: Phase 4 Voice & GUI Safety
+    record("phase4", "voice_rejects_empty", not agent.transcribe_audio_bytes(b"")["ok"])
+    record("phase4", "gui_preview_validates_coords", not gui_actions.preview_gui_action("click", x="bad", y=10)["ok"])
+    record("phase4", "gui_requires_approval", not gui_actions.execute_gui_action("click", approved=False, x=10, y=10)["ok"])
+
+    elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
+    by_category: dict[str, dict[str, Any]] = {}
+    for c in cases:
+        cat = by_category.setdefault(c["category"], {"passed": 0, "total": 0})
+        cat["total"] += 1
+        if c["ok"]:
+            cat["passed"] += 1
+
+    passed = sum(1 for c in cases if c["ok"])
+    total = len(cases)
+    return {
+        "total": total,
+        "passed": passed,
+        "score_pct": round((passed / total) * 100.0, 2) if total else 0.0,
+        "duration_ms": elapsed_ms,
+        "by_category": by_category,
+        "failed_cases": [c for c in cases if not c["ok"]],
+    }

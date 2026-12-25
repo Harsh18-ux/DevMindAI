@@ -161,7 +161,11 @@ The image runs as UID 10001. Ensure bind mounts are writable by that user. The h
 
 ### Optional local tools
 
-The Windows-only desktop workflow starts with `.\run_desktop_agent.ps1`. Its `/screen` command sends a screenshot to Gemini, so close sensitive windows first. It is separate from the web app and excluded from the container. Run `python -m evals.eval_suite` for an offline evaluation report. Its optional `--live` mode also captures the local screen.
+The Windows-only desktop workflow starts with `.\run_desktop_agent.ps1` and supports:
+- **Phase 1 (Read & See):** `/files`, `/read <path>`, `/search <text>`, `/screen <question>` (screenshots go to Gemini — close sensitive windows first).
+- **Phase 2 (Human-in-the-Loop):** `/write <path>` (unified diff preview + backup/undo + `Y/n` approval), `/backups`, `/undo`, `/run <command>` (destructive-command blocklist + `Y/n` approval), and optional `/gui` (`pip install pyautogui` locally only if GUI clicks are wanted).
+- **Phase 3 (Planner & Playbooks):** `/plan <goal>` (multi-step LangGraph loop; mutating steps queued for manual approval) and `/playbooks` (reusable task templates).
+- **Phase 4 (Voice, Benchmark & Dashboard):** The web app includes a native microphone button inside `st.chat_input` beside the send arrow. Run `python -m evals.eval_suite` (or `--live`) for automated tests, security checks, and the 22-case regression benchmark, or launch the local telemetry dashboard with `.\run_eval_dashboard.ps1` (`http://localhost:8502`). All local desktop/eval tools stay separate from the container image.
 
 ## Troubleshooting
 

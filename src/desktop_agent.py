@@ -772,7 +772,7 @@ def run_confirmed_command(
 def run_cli(root: Path = PROJECT_ROOT) -> int:
     """Interactive Phase 2 human-in-the-loop desktop assistant CLI."""
     print("==================================================================")
-    print("  DevMind AI — Local Desktop Agent (Phase 2: Confirmed Actions)")
+    print("  DevMind AI — Local Desktop Agent (Phase 3: Planner & Actions)")
     print("==================================================================")
     print(f"Approved root: {root.resolve()}")
     print("Commands:")
@@ -780,6 +780,9 @@ def run_cli(root: Path = PROJECT_ROOT) -> int:
     print("  /read <path>        Read a safe text file inside root")
     print("  /search <text>      Search text inside safe project files")
     print("  /screen <question>  Capture screen & analyze via Gemini Vision")
+    print("  /plan <goal>        Run multi-step LangGraph planner (safe read + approvals)")
+    print("  /playbooks          List reusable task playbooks")
+    print("  /gui                Check optional PyAutoGUI automation status")
     print("  /write <path>       Propose a file edit with diff preview + Y/n approval")
     print("  /backups            List recent file-edit undo backups")
     print("  /undo               Undo the latest file edit (with Y/n approval)")
@@ -908,6 +911,38 @@ def run_cli(root: Path = PROJECT_ROOT) -> int:
                 print(out["stdout"])
             if out["stderr"]:
                 print(f"[stderr]\n{out['stderr']}")
+            continue
+        if raw.lower().startswith("/plan "):
+            from src.planner import run_plan
+
+            goal = raw[6:].strip()
+            print(f"Planning & running safe steps for: {goal}")
+            plan_res = run_plan(goal, root=root)
+            if not plan_res["ok"]:
+                print(f"[Error] {plan_res['error']}")
+                continue
+            for r in plan_res["results"]:
+                print(f"  Step {r['step']} [{r['tool']}] -> {r['status']}")
+            print(f"\nSummary:\n{plan_res['summary']}\n")
+            if plan_res["pending_approvals"]:
+                print("Pending actions awaiting your manual approval:")
+                for item in plan_res["pending_approvals"]:
+                    print(f"  - Step {item['step']}: {item['tool']} ({item['arg']})")
+            continue
+        if raw.lower() == "/playbooks":
+            from src.playbooks import list_playbooks
+
+            for pb in list_playbooks():
+                print(f"  {pb['name']} — {pb.get('description', '')} ({len(pb.get('steps', []))} steps)")
+            continue
+        if raw.lower() == "/gui":
+            from src.gui_actions import get_gui_status
+
+            gst = get_gui_status()
+            if gst["available"]:
+                print(f"GUI ready: screen={gst['screen_size']}, failsafe={gst['failsafe']}")
+            else:
+                print(f"GUI unavailable: {gst['error']}")
             continue
 
         # Plain engineering question
