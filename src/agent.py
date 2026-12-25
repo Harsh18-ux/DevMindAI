@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from typing import Any, TypedDict
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
@@ -357,6 +358,22 @@ def ask_devmind(
         }
 
     normalized_history = normalize_chat_history(chat_history)
+    _t0 = time.perf_counter()
+
+    def _finish(payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            from src.telemetry import record_event
+
+            record_event(
+                mode=str(payload.get("mode", "unknown")),
+                latency_ms=(time.perf_counter() - _t0) * 1000.0,
+                ok=payload.get("error") is None,
+                error_kind=payload.get("error_kind"),
+                citation_count=len(payload.get("citations") or []),
+            )
+        except Exception:
+            pass
+        return payload
 
     try:
         result = devmind_agent.invoke(
@@ -386,18 +403,20 @@ def ask_devmind(
         else:
             mode = "Direct GenAI"
 
-        return {
-            "query": clean_query,
-            "standalone_query": result.get("standalone_query", clean_query),
-            "needs_rag": needs_rag,
-            "mode": mode,
-            "context": result.get("context", []),
-            "sources": sources,
-            "citations": citations,
-            "retrieval_error": retrieval_error,
-            "answer": result.get("answer", ""),
-            "error": None,
-        }
+        return _finish(
+            {
+                "query": clean_query,
+                "standalone_query": result.get("standalone_query", clean_query),
+                "needs_rag": needs_rag,
+                "mode": mode,
+                "context": result.get("context", []),
+                "sources": sources,
+                "citations": citations,
+                "retrieval_error": retrieval_error,
+                "answer": result.get("answer", ""),
+                "error": None,
+            }
+        )
     except Exception as exc:
         classified = classify_api_error(exc)
         mode = (
@@ -406,19 +425,21 @@ def ask_devmind(
             in {"invalid_key", "permission_denied", "configuration", "model_not_found"}
             else "Error"
         )
-        return {
-            "query": clean_query,
-            "standalone_query": clean_query,
-            "needs_rag": False,
-            "mode": mode,
-            "context": [],
-            "sources": [],
-            "citations": [],
-            "retrieval_error": None,
-            "answer": classified["message"],
-            "error": classified["message"],
-            "error_kind": classified["kind"],
-        }
+        return _finish(
+            {
+                "query": clean_query,
+                "standalone_query": clean_query,
+                "needs_rag": False,
+                "mode": mode,
+                "context": [],
+                "sources": [],
+                "citations": [],
+                "retrieval_error": None,
+                "answer": classified["message"],
+                "error": classified["message"],
+                "error_kind": classified["kind"],
+            }
+        )
 
 
 def transcribe_audio_bytes(

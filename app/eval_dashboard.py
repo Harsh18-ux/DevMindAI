@@ -20,6 +20,7 @@ from evals.benchmark import run_benchmark
 from evals.eval_suite import HISTORY_PATH, REPORT_PATH
 from src.desktop_agent import AUDIT_LOG_PATH
 from src.playbooks import list_playbooks
+from src.telemetry import load_telemetry_summary
 
 st.set_page_config(
     page_title="DevMind AI · Eval & Telemetry Dashboard",
@@ -67,8 +68,8 @@ else:
     col3.metric("Benchmark Score", "—")
     col4.metric("Eval Runs Recorded", "0")
 
-tab_trend, tab_bench, tab_playbooks, tab_audit = st.tabs(
-    ["History Trend", "Live Benchmark", "Playbooks", "Audit Log"]
+tab_trend, tab_bench, tab_playbooks, tab_telemetry, tab_audit = st.tabs(
+    ["History Trend", "Live Benchmark", "Playbooks", "Telemetry", "Audit Log"]
 )
 
 with tab_trend:
@@ -114,6 +115,20 @@ with tab_playbooks:
             st.markdown(f"**`{pb['name']}`** — {pb.get('description', '')}")
             for idx, step in enumerate(pb.get("steps", []), start=1):
                 st.caption(f"{idx}. **{step['tool']}**" + (f" · `{step['arg']}`" if step.get("arg") else ""))
+
+with tab_telemetry:
+    tel = load_telemetry_summary()
+    tc1, tc2, tc3 = st.columns(3)
+    tc1.metric("Requests Tracked", str(tel["total"]))
+    tc2.metric("Avg Latency (ms)", f"{tel['avg_latency_ms']:.1f}")
+    tc3.metric("Error Count", str(tel["error_count"]))
+    if tel["modes"]:
+        st.markdown("**Routing Mode Distribution**")
+        st.bar_chart(pd.DataFrame({"count": tel["modes"]}))
+    if tel["recent"]:
+        st.dataframe(pd.DataFrame(tel["recent"]), width="stretch", hide_index=True)
+    else:
+        st.info("No chat telemetry recorded yet. Ask a question in DevMind AI to populate metrics.")
 
 with tab_audit:
     audit_rows = list(reversed(_load_jsonl(AUDIT_LOG_PATH, limit=50)))

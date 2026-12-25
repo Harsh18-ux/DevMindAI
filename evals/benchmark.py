@@ -138,6 +138,20 @@ def run_benchmark() -> dict[str, Any]:
     record("phase6", "rag_zero_hallucination", bool(rag_res["zero_hallucination"]))
     record("phase6", "rag_eval_overall_ok", bool(rag_res["ok"]))
 
+    # Category 8: Phase 7 & 8 Telemetry & Security Sweep
+    from src import telemetry
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tpath = Path(tmp) / "telemetry.jsonl"
+        ok_rec = telemetry.record_event("RAG + Agent", 120.5, ok=True, citation_count=2, path=tpath)
+        telemetry.record_event("Error", 45.0, ok=False, error_kind=f"err_{dummy}", path=tpath)
+        summary = telemetry.load_telemetry_summary(path=tpath)
+        record("phase7_8", "telemetry_records_and_redacts", ok_rec and dummy not in tpath.read_text(encoding="utf-8"))
+        record("phase7_8", "telemetry_summary_aggregates", summary["total"] == 2 and summary["error_count"] == 1)
+    secret_sweep = ["cert.pfx", "bundle.p12", "vault.kdbx", ".envrc", "service-account.json", "id_ed25519"]
+    record("phase7_8", "secret_extension_sweep", all(da.is_secret_path(Path(p)) for p in secret_sweep))
+    record("phase7_8", "docs_and_license_present", all((config.PROJECT_ROOT / f).exists() for f in ("LICENSE", "CONTRIBUTING.md", "CHANGELOG.md", "docs/ARCHITECTURE.md")))
+
     elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
     by_category: dict[str, dict[str, Any]] = {}
     for c in cases:

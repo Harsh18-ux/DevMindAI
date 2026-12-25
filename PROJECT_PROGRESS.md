@@ -180,3 +180,9 @@ The earlier log below describes previous runs. The following checks apply to thi
   - Added `scripts/build_desktop_exe.ps1` (optional PyInstaller standalone Windows `.exe` builder excluding secrets/data/logs).
   - Expanded `evals/benchmark.py` with Phase 6 category (`28 → 32` cases) and added `tests/test_phase6.py` (3 new tests).
   - **Verified:** `rag_eval` → `ok=True | Hit@2=100.0% | CitationPrecision=100.0% | ZeroHallucination=True`; `eval_suite --live` → **`71/71` tests (`100.0%`)** in `25.886s`, **`4/4` security (`100.0%`)**, **`32/32` benchmark (`100.0%`, `717.01ms`)**, `scripts/check_release.py` → `17 pins match`.
+
+- [x] **Milestone 16: Phases 7 & 8 — Telemetry, Open-Source Release Docs & Hardening (`v3.3.0`)**
+  - Added secret-redacting `src/telemetry.py` wired into `ask_devmind()` and a new **Telemetry** tab inside `app/eval_dashboard.py`.
+  - Added `docs/ARCHITECTURE.md`, `LICENSE` (MIT), `CONTRIBUTING.md`, and `CHANGELOG.md`.
+  - Added `tests/test_phase7_and_phase8.py` (telemetry redaction/corruption resilience, citation-spoofing prompt-injection regression, secret-extension sweep, playbook validation, release docs) and expanded `evals/benchmark.py` (`32 → 36` cases).
+  - **Verified:** `eval_suite --live` → **`75/75` tests (`100.0%`)** in `22.364s`, **`4/4` security (`100.0%`)**, **`36/36` benchmark (`100.0%`, `605.54ms`)**, Live API `True`, Screen `True (1280x720)`, `scripts/check_release.py` → `17 pins match`.
