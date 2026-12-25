@@ -5,13 +5,19 @@ from __future__ import annotations
 import hashlib
 import io
 import math
-import shutil
+import re
+import tempfile
+import threading
+from collections import Counter
+from functools import wraps
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any
+from uuid import uuid4
 
 import chromadb
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
+from langchain_core.retrievers import BaseRetriever
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
@@ -25,8 +31,22 @@ from src.config import (
     MAX_UPLOAD_SIZE_BYTES,
     MAX_UPLOAD_SIZE_MB,
     classify_api_error,
+    redact_secrets,
     require_google_api_key,
 )
+
+_store_lock = threading.RLock()
+
+
+def _serialized(operation):
+    """Serialize access to the embedded store across UI sessions and API workers in one process."""
+
+    @wraps(operation)
+    def locked(*args, **kwargs):
+        with _store_lock:
+            return operation(*args, **kwargs)
+
+    return locked
 
 
 def get_embeddings() -> GoogleGenerativeAIEmbeddings:
@@ -54,24 +74,20 @@ def compute_file_hash(file_path: Path) -> str:
 
 def sanitize_pdf_filename(filename: str) -> str:
     """Validate and return a safe single-segment PDF filename."""
-    if not filename or "/" in filename or "\\" in filename or ".." in Path(filename).parts:
-        # Allow callers passing full paths from browser uploads only via .name when safe
-        candidate = Path(filename or "").name
-        if not candidate or candidate in {".", ".."} or "/" in candidate or "\\" in candidate:
-            raise ValueError("Invalid filename.")
-        # Reject explicit traversal strings
-        if ".." in filename:
-            raise ValueError("Invalid filename: path traversal is not allowed.")
-        filename = candidate
-    safe_name = Path(filename).name.strip()
-    if not safe_name or safe_name in {".", ".."}:
-        raise ValueError("Invalid filename.")
-    if not safe_name.lower().endswith(".pdf"):
+    safe_name = (filename or "").strip()
+    if (
+        not safe_name
+        or len(safe_name.encode("utf-8")) > 240
+        or re.search(r'[\x00-\x1f<>:"/\\|?*\[\]]', safe_name)
+        or re.fullmatch(r"(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])", safe_name.split(".")[0].rstrip())
+    ):
+        raise ValueError("Invalid filename. Use a single portable PDF filename.")
+    if not safe_name.lower().endswith(".pdf") or not safe_name[:-4].strip(". "):
         raise ValueError("Only PDF files (.pdf) are supported.")
     return safe_name
 
 
-def validate_pdf_bytes(filename: str, content: bytes) -> Tuple[bool, str]:
+def validate_pdf_bytes(filename: str, content: bytes) -> tuple[bool, str]:
     """Validate filename, size, PDF header magic bytes, and basic readability."""
     try:
         sanitize_pdf_filename(filename)
@@ -87,28 +103,55 @@ def validate_pdf_bytes(filename: str, content: bytes) -> Tuple[bool, str]:
 
     try:
         reader = PdfReader(io.BytesIO(content))
+        if reader.is_encrypted:
+            return False, "Encrypted PDFs are unsupported. Upload an unlocked copy."
         if len(reader.pages) == 0:
             return False, "PDF contains zero pages."
-    except Exception as exc:
-        return False, f"Could not parse PDF file: {exc}"
+    except Exception:
+        return False, "Could not parse PDF file. Check that it opens in a PDF reader."
 
     return True, "Valid PDF."
 
 
-def list_pdf_files() -> List[Path]:
+def list_pdf_files() -> list[Path]:
     """Return all PDF files found under the data directory."""
     if not DATA_PATH.exists():
         return []
     return sorted(
-        p for p in DATA_PATH.rglob("*") if p.is_file() and p.suffix.lower() == ".pdf"
+        p
+        for p in DATA_PATH.rglob("*")
+        if p.is_file()
+        and p.suffix.lower() == ".pdf"
+        and not p.is_symlink()
+        and p.resolve().is_relative_to(DATA_PATH.resolve())
     )
 
 
+def _source(path: Path) -> str:
+    return path.relative_to(DATA_PATH).as_posix()
+
+
+@_serialized
 def save_uploaded_pdf(
     filename: str,
     content: bytes,
     allow_overwrite: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
+    try:
+        return _save_pdf(filename, content, allow_overwrite)
+    except OSError as exc:
+        return {
+            "ok": False,
+            "status": "storage_error",
+            "message": f"Could not save PDF: {redact_secrets(str(exc))}",
+        }
+
+
+def _save_pdf(
+    filename: str,
+    content: bytes,
+    allow_overwrite: bool = False,
+) -> dict[str, Any]:
     """Validate and save an uploaded PDF into data/, preventing duplicate content."""
     ok, validation_msg = validate_pdf_bytes(filename, content)
     if not ok:
@@ -126,25 +169,24 @@ def save_uploaded_pdf(
 
     # Prevent saving duplicate content under the same or a different filename.
     for existing in list_pdf_files():
-        try:
-            existing_hash = compute_file_hash(existing)
-        except OSError:
-            continue
+        existing_hash = compute_file_hash(existing)
         if existing_hash == file_hash:
             return {
                 "ok": True,
                 "status": "duplicate",
-                "filename": existing.name,
+                "filename": _source(existing),
                 "uploaded_as": safe_name,
                 "size_bytes": len(content),
                 "file_hash": file_hash,
                 "message": (
-                    f"'{safe_name}' has identical content to existing file '{existing.name}'. "
+                    f"'{safe_name}' has identical content to existing file '{_source(existing)}'. "
                     "Skipped duplicate save."
                 ),
             }
 
     target = DATA_PATH / safe_name
+    if target.is_symlink():
+        return {"ok": False, "status": "invalid", "message": "Cannot replace a linked file."}
     existed = target.exists()
     if existed and not allow_overwrite:
         return {
@@ -159,7 +201,14 @@ def save_uploaded_pdf(
             ),
         }
 
-    target.write_bytes(content)
+    with tempfile.NamedTemporaryFile(dir=DATA_PATH, delete=False) as handle:
+        temp = Path(handle.name)
+        try:
+            handle.write(content)
+            handle.close()
+            temp.replace(target)
+        finally:
+            temp.unlink(missing_ok=True)
     status = "updated" if existed else "saved"
     action = "Updated" if existed else "Saved"
     return {
@@ -168,39 +217,45 @@ def save_uploaded_pdf(
         "filename": safe_name,
         "size_bytes": len(content),
         "file_hash": file_hash,
-        "message": f"{action} '{safe_name}'. Click 'Index Documents' to add it to ChromaDB.",
+        "message": f"{action} '{safe_name}'. Index the library to make it searchable.",
     }
 
 
-def _get_chroma_collection_snapshot() -> Tuple[int, Dict[str, Dict[str, Any]], str | None]:
-    """Read chunk counts and per-source hashes from ChromaDB without calling Gemini."""
-    if not CHROMA_PATH.exists():
-        return 0, {}, None
+def _collection(client):
+    if COLLECTION_NAME in {item.name for item in client.list_collections()}:
+        return client.get_collection(COLLECTION_NAME)
+    return None
 
-    try:
-        client = chromadb.PersistentClient(path=str(CHROMA_PATH))
-        existing_names = [c.name for c in client.list_collections()]
-        if COLLECTION_NAME not in existing_names:
-            return 0, {}, None
-        collection = client.get_collection(COLLECTION_NAME)
-        total = collection.count()
-        if total == 0:
-            return 0, {}, None
 
-        records = collection.get(include=["metadatas"])
-        per_source: Dict[str, Dict[str, Any]] = {}
-        for meta in records.get("metadatas") or []:
-            meta = meta or {}
-            src = str(meta.get("source", "unknown.pdf"))
-            entry = per_source.setdefault(src, {"chunks": 0, "hashes": set(), "pages": set()})
-            entry["chunks"] += 1
-            if meta.get("file_hash"):
-                entry["hashes"].add(str(meta["file_hash"]))
-            if meta.get("page") is not None:
-                entry["pages"].add(meta["page"])
-        return total, per_source, None
-    except Exception as exc:
-        return 0, {}, str(exc)
+def _snapshot(collection) -> dict[str, dict[str, Any]]:
+    """Read metadata without loading documents or embeddings."""
+    if collection is None:
+        return {}
+    records = collection.get(include=["metadatas"])
+    per_source = {}
+    for chunk_id, meta in zip(records["ids"], records["metadatas"], strict=True):
+        meta = meta or {}
+        source = meta.get("source", "")
+        entry = per_source.setdefault(source, {"ids": [], "hashes": set(), "expected": set()})
+        entry["ids"].append(chunk_id)
+        entry["hashes"].add(meta.get("file_hash"))
+        entry["expected"].add(meta.get("chunk_count"))
+    if collection.count() != len(records["ids"]):
+        raise RuntimeError("Incomplete index metadata. Retry or rebuild the index.")
+    return per_source
+
+
+def _current(entry, digest: str) -> bool:
+    return bool(
+        entry and digest and entry["hashes"] == {digest} and entry["expected"] == {len(entry["ids"])}
+    )
+
+
+def _model_matches(collection) -> bool:
+    return (
+        collection is None
+        or (collection.metadata or {}).get("embedding_model") == GEMINI_EMBEDDING_MODEL
+    )
 
 
 def _count_pdf_pages(pdf_path: Path) -> int:
@@ -211,48 +266,49 @@ def _count_pdf_pages(pdf_path: Path) -> int:
 
 
 def _load_pdf_documents(
-    pdf_files: List[Path],
-    file_hashes: Dict[Path, str],
-) -> Tuple[List[Document], List[str]]:
+    pdf_files: list[Path],
+    file_hashes: dict[Path, str],
+) -> tuple[list[Document], list[str]]:
     """Extract text page-by-page from PDFs with 1-based page and hash metadata."""
-    documents: List[Document] = []
-    skipped: List[str] = []
+    documents: list[Document] = []
+    skipped: list[str] = []
 
     for pdf_path in pdf_files:
         try:
             reader = PdfReader(str(pdf_path))
-            extracted_any = False
+            if reader.is_encrypted:
+                raise ValueError("Encrypted PDF")
+            pages = []
             doc_hash = file_hashes[pdf_path]
             for page_index, page in enumerate(reader.pages, start=1):
                 text = (page.extract_text() or "").strip()
                 if not text:
                     continue
-                extracted_any = True
-                documents.append(
+                pages.append(
                     Document(
                         page_content=text,
                         metadata={
-                            "source": pdf_path.name,
+                            "source": _source(pdf_path),
                             "page": page_index,
-                            "path": str(pdf_path),
                             "file_hash": doc_hash,
                         },
                     )
                 )
-            if not extracted_any:
+            documents.extend(pages)
+            if not pages:
                 skipped.append(f"{pdf_path.name} (no extractable text — scanned image PDF?)")
         except Exception as exc:
-            skipped.append(f"{pdf_path.name} ({exc})")
+            skipped.append(f"{_source(pdf_path)} ({redact_secrets(str(exc))})")
 
     return documents, skipped
 
 
-def _build_chunks_with_ids(documents: List[Document]) -> Tuple[List[Document], List[str]]:
+def _build_chunks_with_ids(documents: list[Document]) -> tuple[list[Document], list[str]]:
     """Split documents into chunks and assign deterministic, duplicate-proof IDs."""
     splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
     chunks = splitter.split_documents(documents)
-    ids: List[str] = []
-    counters: Dict[Tuple[str, int], int] = {}
+    ids: list[str] = []
+    counters: dict[tuple[str, int], int] = {}
 
     for chunk in chunks:
         doc_hash = str(chunk.metadata.get("file_hash", ""))
@@ -262,450 +318,335 @@ def _build_chunks_with_ids(documents: List[Document]) -> Tuple[List[Document], L
         counters[key] = chunk_idx + 1
         chunk.metadata["chunk_index"] = chunk_idx
         if doc_hash:
-            chunk_id = f"{doc_hash[:16]}_p{page}_c{chunk_idx}"
+            chunk_id = f"{doc_hash}_p{page}_c{chunk_idx}"
         else:
             content_digest = hashlib.sha256(chunk.page_content.encode("utf-8")).hexdigest()[:16]
             chunk_id = f"{content_digest}_p{page}_c{chunk_idx}"
         ids.append(chunk_id)
 
+    counts = Counter(c.metadata["source"] for c in chunks)
+    for chunk in chunks:
+        chunk.metadata["chunk_count"] = counts[chunk.metadata["source"]]
     return chunks, ids
 
 
-def get_kb_stats() -> Dict[str, Any]:
-    """Return detailed knowledge base counts and per-document index status."""
-    pdf_files = list_pdf_files()
-    total_chunks, per_source, chroma_error = _get_chroma_collection_snapshot()
+@_serialized
+def get_kb_stats() -> dict[str, Any]:
+    """Report physical counts separately from documents safe to search."""
+    pdf_files, records, errors = [], {}, []
+    compatible = True
+    try:
+        pdf_files = list_pdf_files()
+        if CHROMA_PATH.exists():
+            with chromadb.PersistentClient(path=str(CHROMA_PATH)) as client:
+                collection = _collection(client)
+                records = _snapshot(collection)
+                compatible = _model_matches(collection)
+    except Exception as exc:
+        errors.append(redact_secrets(str(exc)) or "Cannot read the document index.")
 
-    documents_info: List[Dict[str, Any]] = []
-    unindexed_files: List[str] = []
-    present_names = {p.name for p in pdf_files}
-
-    for pdf_path in pdf_files:
+    docs, indexed, pending = [], [], []
+    seen = {}
+    for path in pdf_files:
+        name = _source(path)
         try:
-            size_bytes = pdf_path.stat().st_size
-            file_hash = compute_file_hash(pdf_path)
+            size, digest = path.stat().st_size, compute_file_hash(path)
         except OSError:
-            size_bytes = 0
-            file_hash = ""
-        indexed_entry = per_source.get(pdf_path.name)
-        if indexed_entry and indexed_entry["chunks"] > 0:
-            hashes = indexed_entry["hashes"]
-            if not hashes or file_hash in hashes:
-                status = "indexed"
-            else:
-                status = "outdated"
-                unindexed_files.append(pdf_path.name)
-            indexed_chunks = indexed_entry["chunks"]
+            size, digest = 0, ""
+            errors.append(f"Could not read {name}.")
+        entry = records.get(name)
+        duplicate = seen.get(digest)
+        if duplicate:
+            status = "duplicate"
+        elif compatible and _current(entry, digest):
+            indexed.append(name)
+            status = "indexed"
         else:
-            status = "unindexed"
-            indexed_chunks = 0
-            unindexed_files.append(pdf_path.name)
-
-        documents_info.append(
+            pending.append(name)
+            status = "outdated" if entry else "unindexed"
+        if digest:
+            seen.setdefault(digest, name)
+        docs.append(
             {
-                "filename": pdf_path.name,
-                "size_bytes": size_bytes,
-                "file_hash": file_hash[:12] if file_hash else "",
-                "pages": _count_pdf_pages(pdf_path),
-                "chunks": indexed_chunks,
+                "filename": name,
+                "size_bytes": size,
+                "file_hash": digest[:12],
+                "pages": _count_pdf_pages(path),
+                "chunks": len(entry["ids"]) if entry else 0,
                 "indexed": status == "indexed",
                 "status": status,
+                "duplicate_of": duplicate,
             }
         )
 
-    orphaned_sources = sorted(src for src in per_source if src not in present_names)
-
+    if not compatible and records:
+        errors.append("Embedding model changed or index predates model tracking. Run Full rebuild.")
+    names = [d["filename"] for d in docs]
     return {
-        "pdf_count": len(pdf_files),
-        "pdf_files": [p.name for p in pdf_files],
-        "chunks": total_chunks,
-        "indexed": total_chunks > 0,
-        "documents": documents_info,
-        "unindexed_files": unindexed_files,
-        "orphaned_sources": orphaned_sources,
+        "pdf_count": len(names),
+        "pdf_files": names,
+        "chunks": sum(len(entry["ids"]) for entry in records.values()),
+        "indexed": bool(indexed),
+        "indexed_files": indexed,
+        "documents": docs,
+        "unindexed_files": pending,
+        "orphaned_sources": sorted(set(records) - set(names)),
         "collection_name": COLLECTION_NAME,
-        "error": chroma_error,
+        "error": " ".join(errors) or None,
     }
 
 
-def delete_document(filename: str) -> Dict[str, Any]:
-    """Delete a PDF from data/ and remove its indexed chunks from ChromaDB."""
+@_serialized
+def delete_document(filename: str) -> dict[str, Any]:
+    """Remove a known source. Never construct an unlink path from request text."""
+    removed = 0
+    failure = {"ok": False, "removed_chunks": 0, "file_deleted": False}
     try:
-        safe_name = sanitize_pdf_filename(filename)
-    except ValueError as exc:
-        return {"ok": False, "message": str(exc), "removed_chunks": 0, "file_deleted": False}
-
-    target = DATA_PATH / safe_name
-    file_existed = target.exists()
-    removed_chunks = 0
-    file_deleted = False
-
-    if CHROMA_PATH.exists():
-        try:
-            client = chromadb.PersistentClient(path=str(CHROMA_PATH))
-            existing_names = [c.name for c in client.list_collections()]
-            if COLLECTION_NAME in existing_names:
-                collection = client.get_collection(COLLECTION_NAME)
-                matches = collection.get(where={"source": safe_name}, include=[])
-                matched_ids = matches.get("ids") or []
-                if matched_ids:
-                    collection.delete(ids=matched_ids)
-                    removed_chunks = len(matched_ids)
-        except Exception as exc:
-            return {
-                "ok": False,
-                "message": f"Failed to remove chunks for '{safe_name}' from ChromaDB: {exc}",
-                "removed_chunks": 0,
-                "file_deleted": False,
-            }
-
-    if file_existed:
-        try:
+        paths = {_source(p): p for p in list_pdf_files()}
+        if filename not in paths:
+            try:
+                filename = sanitize_pdf_filename(filename)
+            except ValueError as exc:
+                return {**failure, "status": "invalid", "message": str(exc)}
+        target = paths.get(filename)
+        if CHROMA_PATH.exists():
+            with chromadb.PersistentClient(path=str(CHROMA_PATH)) as client:
+                collection = _collection(client)
+                if collection is not None:
+                    where = {"source": filename}
+                    matches = collection.get(where=where, include=[])["ids"]
+                    if matches:
+                        collection.delete(where=where)
+                        if collection.get(where=where, include=[])["ids"]:
+                            raise RuntimeError("Some chunks remain in the index.")
+                        removed = len(matches)
+        if target:
             target.unlink()
-            file_deleted = True
-        except OSError as exc:
-            return {
-                "ok": False,
-                "message": (
-                    f"Removed {removed_chunks} chunk(s), but failed to delete file '{safe_name}': {exc}"
-                ),
-                "removed_chunks": removed_chunks,
-                "file_deleted": False,
-            }
-
-    if not file_existed and removed_chunks == 0:
+        elif not removed:
+            return {**failure, "status": "missing", "message": "Document not found."}
+    except Exception as exc:
         return {
-            "ok": False,
-            "message": f"Document '{safe_name}' was not found in data/ or ChromaDB.",
-            "removed_chunks": 0,
-            "file_deleted": False,
+            **failure,
+            "removed_chunks": removed,
+            "status": "storage_error",
+            "message": f"Deletion incomplete ({removed} chunks removed). {redact_secrets(str(exc))}",
         }
-
     return {
         "ok": True,
-        "filename": safe_name,
-        "removed_chunks": removed_chunks,
-        "file_deleted": file_deleted,
-        "message": f"Deleted '{safe_name}' ({removed_chunks} indexed chunk(s) removed).",
+        "filename": filename,
+        "removed_chunks": removed,
+        "file_deleted": bool(target),
+        "message": f"Deleted {filename} and {removed} indexed chunks.",
     }
 
 
-def _release_chroma_handles() -> None:
-    """Release cached ChromaDB client handles so Windows can remove files cleanly."""
+@_serialized
+def clear_vector_db(delete_files: bool = False) -> dict[str, Any]:
+    """Clear only our named collection. Keep PDFs if Chroma cannot confirm deletion."""
+    deleted, remaining = 0, None
     try:
-        from chromadb.api.client import SharedSystemClient
-
-        SharedSystemClient.clear_system_cache()
-    except Exception:
-        pass
-
-
-def clear_vector_db(delete_files: bool = False) -> Dict[str, Any]:
-    """Delete persisted ChromaDB collection cleanly and verify it is empty."""
-    errors: List[str] = []
-    files_deleted = 0
-
-    if CHROMA_PATH.exists():
-        try:
-            client = chromadb.PersistentClient(path=str(CHROMA_PATH))
-            existing_names = [c.name for c in client.list_collections()]
-            if COLLECTION_NAME in existing_names:
-                client.delete_collection(COLLECTION_NAME)
-            del client
-        except Exception as exc:
-            errors.append(f"Could not delete Chroma collection: {exc}")
-
-        _release_chroma_handles()
-
-        try:
-            shutil.rmtree(CHROMA_PATH)
-        except OSError as exc:
-            # On Windows, sqlite/hnsw handles may linger briefly; verify chunk count honestly.
-            remaining_chunks, _, snap_err = _get_chroma_collection_snapshot()
-            if remaining_chunks > 0 or snap_err:
-                errors.append(f"Could not remove chroma_db directory: {exc}")
-
-    if delete_files and DATA_PATH.exists():
-        for pdf_path in list_pdf_files():
-            try:
-                pdf_path.unlink()
-                files_deleted += 1
-            except OSError as exc:
-                errors.append(f"Could not delete {pdf_path.name}: {exc}")
-
-    remaining_chunks, _, snap_err = _get_chroma_collection_snapshot()
-    if snap_err:
-        errors.append(f"Verification error: {snap_err}")
-    if remaining_chunks > 0:
-        errors.append(f"ChromaDB still contains {remaining_chunks} chunk(s) after clear attempt.")
-
-    if errors:
+        if CHROMA_PATH.exists():
+            with chromadb.PersistentClient(path=str(CHROMA_PATH)) as client:
+                if _collection(client) is not None:
+                    client.delete_collection(COLLECTION_NAME)
+                if _collection(client) is not None:
+                    raise RuntimeError("Collection still exists after deletion.")
+        remaining = 0
+        if delete_files:
+            for path in list_pdf_files():
+                path.unlink()
+                deleted += 1
+    except Exception as exc:
         return {
             "ok": False,
-            "chunks_remaining": remaining_chunks,
-            "files_deleted": files_deleted,
-            "message": "Clear incomplete: " + " | ".join(errors),
+            "chunks_remaining": remaining,
+            "files_deleted": deleted,
+            "message": f"Clear incomplete ({deleted} PDFs deleted). {redact_secrets(str(exc))}",
         }
-
-    msg = "Vector database cleared (0 chunks remaining)."
-    if delete_files:
-        msg = f"Vector database cleared and {files_deleted} PDF file(s) deleted."
     return {
         "ok": True,
         "chunks_remaining": 0,
-        "files_deleted": files_deleted,
-        "message": msg,
+        "files_deleted": deleted,
+        "message": f"Index cleared. {deleted} PDF files deleted.",
     }
 
 
-def _prune_stale_chunks(valid_sources: set[str], current_hashes: Dict[str, str]) -> int:
-    """Delete chunks whose source PDF was removed or modified since last indexing."""
-    if not CHROMA_PATH.exists():
-        return 0
+def _copy_chunks(old, stage, ids: list[str]) -> None:
+    """Copy retained vectors in bounded batches without contacting Gemini."""
+    for offset in range(0, len(ids), 128):
+        batch = old.get(ids=ids[offset : offset + 128], include=["documents", "metadatas", "embeddings"])
+        stage.add(**{k: batch[k] for k in ("ids", "documents", "metadatas", "embeddings")})
+
+
+def _publish(client, old, stage, expected_ids: set[str]) -> str | None:
+    """Verify the candidate before renaming. Restore the old name on swap failure."""
+    if set(stage.get(include=[])["ids"]) != expected_ids or stage.count() != len(expected_ids):
+        raise RuntimeError("Staged chunk verification failed.")
+    backup_name = f"devmind-backup-{uuid4().hex}"
+    if old is not None:
+        old.modify(name=backup_name)
     try:
-        client = chromadb.PersistentClient(path=str(CHROMA_PATH))
-        if COLLECTION_NAME not in [c.name for c in client.list_collections()]:
-            return 0
-        collection = client.get_collection(COLLECTION_NAME)
-        records = collection.get(include=["metadatas"])
-        stale_ids: List[str] = []
-        for doc_id, meta in zip(records.get("ids") or [], records.get("metadatas") or []):
-            meta = meta or {}
-            src = str(meta.get("source", ""))
-            stored_hash = str(meta.get("file_hash", ""))
-            if src not in valid_sources:
-                stale_ids.append(doc_id)
-            elif stored_hash and stored_hash != current_hashes.get(src):
-                stale_ids.append(doc_id)
-            elif not stored_hash:
-                # Legacy chunk indexed before hash metadata existed — re-index cleanly.
-                stale_ids.append(doc_id)
-        if stale_ids:
-            collection.delete(ids=stale_ids)
-        return len(stale_ids)
+        stage.modify(name=COLLECTION_NAME)
     except Exception:
-        return 0
-
-
-def build_vector_db(reset: bool = True) -> Dict[str, Any]:
-    """Load PDFs from data/, deduplicate, chunk text, and persist into ChromaDB.
-
-    When reset=False, performs incremental duplicate-safe indexing (skips unchanged
-    files whose SHA-256 hash is already stored and removes stale chunks).
-    When reset=True, validates API key and extracts PDFs *before* deleting the old
-    collection so a failed rebuild never wipes a working knowledge base.
-    """
-    if not DATA_PATH.exists():
-        DATA_PATH.mkdir(parents=True, exist_ok=True)
-        return {
-            "ok": False,
-            "message": f"'{DATA_PATH.name}/' folder was missing and has been created. Add PDF files and try again.",
-            "files": [],
-            "chunks": 0,
-            "added_chunks": 0,
-            "skipped": [],
-            "duplicates": [],
-        }
-
-    pdf_files = list_pdf_files()
-    if not pdf_files:
-        return {
-            "ok": False,
-            "message": "No PDF files found in data/. Upload or drop at least one PDF before indexing.",
-            "files": [],
-            "chunks": 0,
-            "added_chunks": 0,
-            "skipped": [],
-            "duplicates": [],
-        }
-
-    # Validate API key before modifying any persisted ChromaDB collection.
-    try:
-        embeddings = get_embeddings()
-    except ValueError as exc:
-        return {
-            "ok": False,
-            "message": str(exc),
-            "files": [p.name for p in pdf_files],
-            "chunks": 0,
-            "added_chunks": 0,
-            "skipped": [],
-            "duplicates": [],
-        }
-
-    # Compute content hashes and deduplicate identical PDFs across filenames.
-    unique_files: List[Path] = []
-    file_hashes: Dict[Path, str] = {}
-    seen_hashes: Dict[str, str] = {}
-    duplicates: List[str] = []
-
-    for pdf_path in pdf_files:
+        if old is not None:
+            old.modify(name=COLLECTION_NAME)
+        raise
+    if old is not None:
         try:
-            doc_hash = compute_file_hash(pdf_path)
-        except OSError as exc:
-            duplicates.append(f"{pdf_path.name} (unreadable: {exc})")
-            continue
-        if doc_hash in seen_hashes:
-            duplicates.append(f"{pdf_path.name} (duplicate of {seen_hashes[doc_hash]})")
-            continue
-        seen_hashes[doc_hash] = pdf_path.name
-        file_hashes[pdf_path] = doc_hash
-        unique_files.append(pdf_path)
-
-    valid_sources = {p.name for p in unique_files}
-    source_hash_map = {p.name: file_hashes[p] for p in unique_files}
-
-    files_to_index = unique_files
-    skipped_existing: List[str] = []
-    pruned_chunks = 0
-
-    if not reset:
-        pruned_chunks = _prune_stale_chunks(valid_sources, source_hash_map)
-        _, existing_per_source, _ = _get_chroma_collection_snapshot()
-        files_to_index = []
-        for pdf_path in unique_files:
-            entry = existing_per_source.get(pdf_path.name)
-            if entry and entry["chunks"] > 0 and file_hashes[pdf_path] in entry["hashes"]:
-                skipped_existing.append(pdf_path.name)
-            else:
-                files_to_index.append(pdf_path)
-
-        if not files_to_index:
-            total_now, _, _ = _get_chroma_collection_snapshot()
-            msg = (
-                f"Knowledge base is already up to date ({total_now} chunks from "
-                f"{len(skipped_existing)} PDF(s)). No duplicates added."
-            )
-            if pruned_chunks:
-                msg += f" Removed {pruned_chunks} stale chunk(s)."
-            if duplicates:
-                msg += f" Skipped duplicate(s): {', '.join(duplicates)}."
-            return {
-                "ok": True,
-                "message": msg,
-                "files": skipped_existing,
-                "chunks": total_now,
-                "added_chunks": 0,
-                "pruned_chunks": pruned_chunks,
-                "skipped": [],
-                "duplicates": duplicates,
-                "already_indexed": True,
-            }
-
-    # Extract and split BEFORE deleting the existing collection on full rebuild.
-    documents, skipped = _load_pdf_documents(files_to_index, file_hashes)
-    if not documents:
-        detail = f" Skipped: {', '.join(skipped)}" if skipped else ""
-        return {
-            "ok": False,
-            "message": f"Could not extract text from any PDF to index.{detail}",
-            "files": [p.name for p in files_to_index],
-            "chunks": 0,
-            "added_chunks": 0,
-            "skipped": skipped,
-            "duplicates": duplicates,
-        }
-
-    chunks, chunk_ids = _build_chunks_with_ids(documents)
-
-    if reset and CHROMA_PATH.exists():
-        # Probe embeddings once BEFORE wiping the old index so bad keys/quota never destroy data.
-        try:
-            _ = embeddings.embed_query("devmind index preflight")
-        except Exception as exc:
-            classified = classify_api_error(exc)
-            return {
-                "ok": False,
-                "message": f"Embedding API preflight failed (existing index preserved): {classified['message']}",
-                "files": [p.name for p in files_to_index],
-                "chunks": 0,
-                "added_chunks": 0,
-                "skipped": skipped,
-                "duplicates": duplicates,
-            }
-        try:
-            client = chromadb.PersistentClient(path=str(CHROMA_PATH))
-            if COLLECTION_NAME in [c.name for c in client.list_collections()]:
-                client.delete_collection(COLLECTION_NAME)
+            client.delete_collection(backup_name)
         except Exception:
-            shutil.rmtree(CHROMA_PATH, ignore_errors=True)
+            return f"Index replaced, but backup collection {backup_name} could not be removed."
+    return None
 
+
+def _stage_index(client, old, keep: list[str], chunks: list[Document], ids: list[str], reset: bool):
+    stage_name = f"devmind-build-{uuid4().hex}"
+    stage = client.create_collection(stage_name, metadata={"embedding_model": GEMINI_EMBEDDING_MODEL})
     try:
-        if reset:
-            Chroma.from_documents(
-                documents=chunks,
-                embedding=embeddings,
-                ids=chunk_ids,
-                collection_name=COLLECTION_NAME,
-                persist_directory=str(CHROMA_PATH),
-            )
-        else:
-            db = Chroma(
-                collection_name=COLLECTION_NAME,
-                persist_directory=str(CHROMA_PATH),
-                embedding_function=embeddings,
-            )
-            db.add_documents(documents=chunks, ids=chunk_ids)
+        _copy_chunks(old, stage, keep)
+        if chunks:
+            embeddings = get_embeddings()
+            if reset and old is not None:
+                embeddings.embed_query("devmind index preflight")
+            for offset in range(0, len(chunks), 64):
+                batch = chunks[offset : offset + 64]
+                texts = [chunk.page_content for chunk in batch]
+                vectors = embeddings.embed_documents(texts)
+                if len(vectors) != len(batch):
+                    raise RuntimeError("Gemini returned an incomplete vector batch.")
+                stage.add(
+                    ids=ids[offset : offset + 64],
+                    documents=texts,
+                    embeddings=vectors,
+                    metadatas=[chunk.metadata for chunk in batch],
+                )
+        return _publish(client, old, stage, set(keep + ids))
+    except Exception:
+        if stage_name in {item.name for item in client.list_collections()}:
+            client.delete_collection(stage_name)
+        raise
+
+
+@_serialized
+def build_vector_db(reset: bool = False) -> dict[str, Any]:
+    """Prepare a complete replacement before retiring any existing vectors."""
+    result = {
+        "ok": False,
+        "files": [],
+        "chunks": None,
+        "added_chunks": 0,
+        "duplicates": [],
+        "skipped": [],
+        "pruned_chunks": 0,
+    }
+    previous_id = None
+    try:
+        DATA_PATH.mkdir(parents=True, exist_ok=True)
+        paths = list_pdf_files()
+        if not paths:
+            return {**result, "kind": "input", "message": "No PDF files found. Upload a PDF first."}
+        hashes, seen = {}, {}
+        for path in paths:
+            digest = compute_file_hash(path)
+            if digest in seen:
+                result["duplicates"].append(f"{_source(path)} (duplicate of {seen[digest]})")
+                continue
+            seen[digest] = _source(path)
+            hashes[path] = digest
+
+        with chromadb.PersistentClient(path=str(CHROMA_PATH)) as client:
+            old = _collection(client)
+            previous_id = old.id if old is not None else None
+            records = _snapshot(old)
+            before = sum(len(entry["ids"]) for entry in records.values())
+            result["chunks"] = before
+            if not reset and before and not _model_matches(old):
+                return {
+                    **result,
+                    "kind": "conflict",
+                    "message": "Model metadata differs. Run Full rebuild.",
+                }
+            keep, changed = [], []
+            for path, digest in hashes.items():
+                entry = records.get(_source(path))
+                if not reset and _current(entry, digest):
+                    keep.extend(entry["ids"])
+                else:
+                    changed.append(path)
+
+            documents, skipped = _load_pdf_documents(changed, hashes)
+            if skipped:
+                return {
+                    **result,
+                    "skipped": skipped,
+                    "kind": "input",
+                    "message": "No changes applied. Check unreadable or scanned PDFs: "
+                    + ", ".join(skipped),
+                }
+            chunks, ids = _build_chunks_with_ids(documents)
+            pruned = before - len(keep)
+            unchanged = not changed and not pruned
+            warning = None
+            if not unchanged:
+                if not ids and not keep:
+                    raise ValueError("No extractable PDF text.")
+                warning = _stage_index(client, old, keep, chunks, ids, reset)
+
+            total = len(keep) + len(ids)
+            if unchanged:
+                message = f"Index already up to date. {total} chunks."
+            else:
+                message = (
+                    f"Indexed {len(ids)} chunks. {total} searchable chunks across {len(hashes)} PDFs."
+                )
+            if result["duplicates"]:
+                message += f" Ignored {len(result['duplicates'])} duplicate PDFs."
+            return {
+                **result,
+                "ok": True,
+                "already_indexed": unchanged,
+                "message": message,
+                "warning": warning,
+                "files": list(seen.values()),
+                "chunks": total,
+                "added_chunks": len(ids),
+                "pruned_chunks": pruned,
+            }
     except Exception as exc:
-        classified = classify_api_error(exc)
+        error = classify_api_error(exc)
+        try:
+            with chromadb.PersistentClient(path=str(CHROMA_PATH)) as client:
+                current = _collection(client)
+                preserved = (
+                    current is not None
+                    and current.id == previous_id
+                    and current.count() == result["chunks"]
+                )
+        except Exception:
+            preserved = False
+        detail = " Existing index preserved." if preserved else " Check the library status."
         return {
-            "ok": False,
-            "message": f"Failed to build vector database: {classified['message']}",
-            "files": [p.name for p in files_to_index],
-            "chunks": 0,
-            "added_chunks": 0,
-            "skipped": skipped,
-            "duplicates": duplicates,
+            **result,
+            "kind": error["kind"],
+            "message": f"Indexing failed. {error['message']}{detail}",
         }
 
-    total_now, _, _ = _get_chroma_collection_snapshot()
-    indexed_files = sorted({doc.metadata["source"] for doc in documents})
-    if reset:
-        msg = f"Rebuilt index: {total_now} chunk(s) from {len(indexed_files)} PDF(s)."
-    else:
-        msg = f"Indexed {len(chunks)} new chunk(s) from {len(indexed_files)} PDF(s) (total: {total_now} chunks)."
-    if skipped_existing:
-        msg += f" Unchanged skipped: {len(skipped_existing)}."
-    if pruned_chunks:
-        msg += f" Removed {pruned_chunks} stale chunk(s)."
-    if duplicates:
-        msg += f" Duplicate(s) ignored: {', '.join(duplicates)}."
-    if skipped:
-        msg += f" Unreadable/empty skipped: {', '.join(skipped)}."
 
-    return {
-        "ok": True,
-        "message": msg,
-        "files": indexed_files,
-        "chunks": total_now,
-        "added_chunks": len(chunks),
-        "pruned_chunks": pruned_chunks,
-        "skipped": skipped,
-        "duplicates": duplicates,
-        "already_indexed": False,
-    }
+class _LibraryRetriever(BaseRetriever):
+    k: int
 
-
-def _get_vectorstore() -> Chroma:
-    """Return a Chroma vectorstore handle for an existing indexed collection."""
-    stats = get_kb_stats()
-    if stats.get("error"):
-        raise RuntimeError(f"ChromaDB error: {stats['error']}")
-    if not stats["indexed"]:
-        raise FileNotFoundError(
-            "Knowledge base is empty or not yet indexed. Upload PDFs and click 'Index Documents'."
-        )
-    return Chroma(
-        collection_name=COLLECTION_NAME,
-        persist_directory=str(CHROMA_PATH),
-        embedding_function=get_embeddings(),
-    )
+    def _get_relevant_documents(self, query: str, *, run_manager):
+        return [
+            Document(
+                page_content=item["content"], metadata={k: v for k, v in item.items() if k != "content"}
+            )
+            for item in retrieve_documents(query, self.k, raise_on_error=True)
+        ]
 
 
 def get_retriever(k: int = DEFAULT_RETRIEVAL_K):
-    """Return a Chroma retriever for the persisted knowledge base."""
-    db = _get_vectorstore()
-    return db.as_retriever(search_kwargs={"k": k})
+    """A LangChain retriever that rechecks freshness on every invocation."""
+    return _LibraryRetriever(k=k)
 
 
 def _distance_to_relevance(distance: float) -> float:
@@ -721,27 +662,43 @@ def _distance_to_relevance(distance: float) -> float:
     return round(1.0 / (1.0 + val), 4)
 
 
+@_serialized
 def retrieve_documents(
     query: str,
     k: int = DEFAULT_RETRIEVAL_K,
     raise_on_error: bool = False,
-) -> List[Dict[str, Any]]:
-    """Retrieve matching chunks with filename, 1-based page metadata, and relevance scores."""
-    try:
-        db = _get_vectorstore()
-        scored_docs = db.similarity_search_with_score(query, k=k)
-    except FileNotFoundError:
+    *,
+    filenames: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Only an empty library may return [] without querying. Backend errors propagate."""
+    stats = get_kb_stats()
+    if stats["error"]:
+        raise RuntimeError(stats["error"])
+    if not stats["indexed"]:
         if raise_on_error:
-            raise
-        return []
-    except Exception:
-        if raise_on_error:
-            raise
+            raise FileNotFoundError(
+                "No current documents are indexed. Upload a PDF and index the library."
+            )
         return []
 
-    results: List[Dict[str, Any]] = []
+    selected = stats["indexed_files"]
+    if filenames:
+        selected = [name for name in selected if name in filenames]
+        if not selected:
+            raise FileNotFoundError("The requested PDF is unavailable or needs indexing.")
+    with chromadb.PersistentClient(path=str(CHROMA_PATH)) as client:
+        db = Chroma(
+            collection_name=COLLECTION_NAME,
+            client=client,
+            embedding_function=get_embeddings(),
+            create_collection_if_not_exists=False,
+        )
+        scored_docs = db.similarity_search_with_score(query, k=k, filter={"source": {"$in": selected}})
+    results: list[dict[str, Any]] = []
     for doc, distance in scored_docs:
-        page_raw = doc.metadata.get("page", "?")
+        page_raw = doc.metadata.get("page")
+        if not isinstance(page_raw, int) or page_raw < 1 or not doc.metadata.get("source"):
+            raise RuntimeError("Missing source or page metadata. Rebuild the library.")
         results.append(
             {
                 "content": doc.page_content,
@@ -755,10 +712,10 @@ def retrieve_documents(
     return results
 
 
-def extract_citations(sources: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def extract_citations(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return deduplicated document + page citations from retrieved chunks."""
-    seen: set[Tuple[str, str]] = set()
-    citations: List[Dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    citations: list[dict[str, Any]] = []
     for item in sources or []:
         source = str(item.get("source", "unknown.pdf"))
         page = item.get("page", "?")

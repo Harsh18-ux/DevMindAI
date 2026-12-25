@@ -8,21 +8,23 @@ WORKDIR /app
 
 # Install pinned dependencies first for optimal layer caching
 COPY requirements.txt .
-RUN pip install --upgrade pip && pip install -r requirements.txt
+RUN python -m pip install -r requirements.txt && python -m pip check
 
 # Copy application source (secrets, venv, local uploads, and chroma_db are excluded via .dockerignore)
-COPY app/ ./app/
-COPY src/ ./src/
-COPY .streamlit/ ./.streamlit/
+COPY app/__init__.py app/api.py app/ui.py app/healthcheck.py ./app/
+COPY src/__init__.py src/config.py src/rag.py src/agent.py ./src/
+COPY .streamlit/config.toml ./.streamlit/config.toml
 COPY data/README.txt ./data/README.txt
 
 # Ensure persistent directories exist
-RUN mkdir -p /app/data /app/chroma_db
+RUN useradd --create-home --uid 10001 devmind && mkdir -p /app/data /app/chroma_db \
+    && chown -R devmind:devmind /app/data /app/chroma_db
+USER devmind
 
 EXPOSE 8501 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health').read()" || exit 1
+    CMD python -m app.healthcheck
 
 # Default entrypoint runs the Streamlit UI.
 # Override for FastAPI: uvicorn app.api:app --host 0.0.0.0 --port 8000

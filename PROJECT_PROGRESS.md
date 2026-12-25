@@ -2,9 +2,46 @@
 
 > Live audit, hardening, and verification log for the existing **DevMind AI** repository.
 
-## Summary Status
+## Current verification
 
-All **16 audit and implementation items** are completed and verified on the existing codebase at `C:\Users\Harsh Kumar\Downloads\DevMindAI\DevMindAI` (Python `3.13.13`).
+The earlier log below describes previous runs. The following checks apply to this working tree.
+
+### 12. Independent baseline
+
+- Python 3.13.13 passed `pip check` and the original 32 tests. The Gemini catalog returned 34 models, including the exact configured chat and embedding IDs with the expected actions.
+- Code review found early deletion during reindex, directory-wide clear, stale search results, loose model matching, and incomplete isolation of API and UI tests. The Docker engine was initially unavailable.
+
+### 13. Gemini and configuration
+
+- Five configuration tests passed after changing key loading and exact model/action checks. Live LangChain calls to `gemini-3.5-flash-lite` returned the requested word and `gemini-embedding-001` produced 3,072 values for both document and query probes.
+- Docker Desktop started and its server reported version 29.10.2. No private PDF content was used for these checks.
+
+### 14. Document integrity
+
+- Seven existing RAG tests and ten new regression tests passed with temporary real Chroma stores and deterministic embeddings. Checks included simultaneous duplicate uploads, replacement failures after preflight, incomplete staging, incremental reuse, missing chunk repair, model changes, stale results, scoped clear, encrypted and blank PDFs, and key handling.
+- The new index format records model identity and expected chunk counts. Older stores need one explicit full rebuild from their original PDFs. This run did not migrate the working library.
+
+### 15. HTTP and conversational verification
+
+- Thirteen agent and API tests passed. The opt-in `python tests/live_smoke.py` run used a loopback Uvicorn server, Gemini and a temporary Chroma store. It uploaded a two-page PDF, skipped a differently named duplicate, and observed two chunks then zero additions on repeat.
+- Both a port question and a follow-up about the release owner returned the expected facts and page 2 of `orion.pdf`. The rewrite resolved Orion. A separate binary search question used direct chat. HTTP deletion removed two chunks and clear reported zero.
+
+### 16. Streamlit workflows and failure handling
+
+- The render smoke test and eight new interaction and API tests passed. Streamlit AppTest exercised a two-turn chat, export control, reset, key-change invalidation, upload, indexing, confirmed delete, re-upload, full rebuild and clear. API tests covered size, conflict, missing chat text, quota, timeouts, fabricated citation labels and degraded health.
+- Local Streamlit returned `ok` from its health endpoint. A read-only count of the existing Chroma store found zero embeddings. The bundled browser could not launch its Windows sandbox.
+
+### 17. Browser and container checks
+
+- A fresh headless Chrome profile showed a real Gemini response and a working chat reset. A 390 px viewport revealed an expanded sidebar covering the chat. Changed its initial state to automatic.
+- Docker installed and validated the 17 pinned packages on Python 3.13 slim. Image inspection showed only runtime files, no credentials or PDFs, a non-root user and writable storage. Both disposable containers reached healthy status. Streamlit served its health endpoint and home page, and Uvicorn served health and docs. The API correctly reported degraded model access without a key.
+
+### 18. Cross-platform regression run
+
+- All 52 offline tests passed on Windows (14.462 s) and Linux (13.394 s). The Linux run used the final application image with networking disabled and read-only mounts for the tests, evaluator and desktop helper. The new tests include explicit filename scoping and inline credential redaction.
+- Ruff checked Python syntax, imports, undefined names and modern type annotations. Both launch modes passed fresh Docker health checks after the final routing changes.
+
+## Earlier project history
 
 ---
 
@@ -87,3 +124,31 @@ All **16 audit and implementation items** are completed and verified on the exis
     - Live Follow-up Memory: `RAG + Agent`, rewritten query `DevMind AI technologies audit_guide summary`, `err=None`
     - Live Direct GenAI: `Direct GenAI`, `err=None`
     - Live Streamlit server (`http://localhost:8501`): HTTP `200 (ok)`
+
+- [x] **Milestone 11: 4-Month Roadmap, Eval Tracker & Phase 1 Local Desktop Agent**
+  - Pushed clean commit `405987a` to `https://github.com/Harsh18-ux/DevMindAI` and deployed live on Streamlit Community Cloud: `https://devmindai-harsh.streamlit.app/` (`API Key verified live`).
+  - Added `ROADMAP_4_MONTHS.md` (4-month phased roadmap, daily/weekly eval routine, Week 1 baseline metrics).
+  - Added `evals/eval_suite.py` (automated offline + `--live` evaluator writing `evals/LATEST_REPORT.md` and `evals/eval_history.jsonl`).
+  - Built **Phase 1 Local Desktop Agent** (`src/desktop_agent.py`, `run_desktop_agent.ps1`, `tests/test_desktop_agent.py`):
+    - Approved-root sandboxed `list_workspace_files`, `read_workspace_file`, and `search_workspace_text`.
+    - Hard secret-file & path-traversal blocking (`.env`, `secrets.toml`, `*.key`, `*.pem`, `../`).
+    - Native Windows screenshot capture (`PIL.ImageGrab`) + Gemini Vision `analyze_screen()`.
+    - Redacted JSONL audit logging (`logs/desktop_agent.jsonl`, git-ignored).
+  - Updated `.gitignore` to exclude `logs/` and `evals/screenshots/`.
+  - **Verified Eval Run (`eval_suite --live`):**
+    - Automated Tests: **`32/32` passed (`100.0%`)** in `12.413s`
+    - Security Guardrails: **`4/4` passed (`100.0%`)**
+    - Live Gemini API: `True` | Live Screen Capture: `True (1280x720)`
+
+- [x] **Milestone 12: Phase 2 Human-in-the-Loop Desktop Agent & App Voice Input**
+  - Added Phase 2 tools in `src/desktop_agent.py`:
+    - `preview_file_write()` (unified diff preview, root sandbox, secret/ignored-dir/symlink/binary guards)
+    - `apply_file_write()` (requires `approved=True`, atomic write, creates backup snapshot in `logs/backups/`)
+    - `list_backups()` & `undo_last_edit()` (requires `approved=True`, restores modified files or removes newly created ones)
+    - `preview_command()` & `run_confirmed_command()` (destructive-command blocklist, timeout, `approved=True`, redacted output & audit logs)
+    - Added `/write`, `/backups`, `/undo`, and `/run` commands to `run_cli()`.
+  - Added native **Voice Input** with zero new dependencies:
+    - `transcribe_audio_bytes()` in `src/agent.py` (uses `google-genai` inline `audio/wav` with `gemini-3.5-flash-lite`, 10 MB limit, silence handling, redacted errors).
+    - Collapsible **Voice input** (`st.audio_input`) expander in `app/ui.py` above chat input — transcribes spoken questions and submits them directly to DevMind AI.
+  - Added `tests/test_phase2_and_voice.py` (4 new tests).
+  - **Verified:** `eval_suite --live` → **`56/56` tests passed (`100.0%`)** in `22.953s`, **`4/4` security guardrails**, Live API `True`, Screen `True (1280x720)`; `scripts/check_release.py` → `17 pins match`.

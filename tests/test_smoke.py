@@ -17,11 +17,12 @@ from unittest.mock import MagicMock, patch
 from fastapi.testclient import TestClient
 from langchain_core.embeddings import Embeddings
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.api import app
 from src import agent, config, rag
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _make_minimal_pdf(text: str) -> bytes:
@@ -75,7 +76,14 @@ class _DeterministicFakeEmbeddings(Embeddings):
 
 class ConfigAndErrorTests(unittest.TestCase):
     def test_validate_api_key_format_rejects_placeholders(self) -> None:
-        for bad in ["", "your_gemini_api_key_here", "changeme", "<YOUR_KEY>", "short", "abc def 1234567890"]:
+        for bad in [
+            "",
+            "your_gemini_api_key_here",
+            "changeme",
+            "<YOUR_KEY>",
+            "short",
+            "abc def 1234567890",
+        ]:
             ok, msg = config.validate_api_key_format(bad)
             self.assertFalse(ok, f"Expected failure for {bad!r}")
             self.assertTrue(msg)
@@ -95,9 +103,15 @@ class ConfigAndErrorTests(unittest.TestCase):
         self.assertIn("[REDACTED_API_KEY]", redacted)
 
     def test_classify_api_error_categories(self) -> None:
-        self.assertEqual(config.classify_api_error(RuntimeError("401 API_KEY_INVALID"))["kind"], "invalid_key")
-        self.assertEqual(config.classify_api_error(RuntimeError("429 RESOURCE_EXHAUSTED quota"))["kind"], "quota")
-        self.assertEqual(config.classify_api_error(RuntimeError("404 model not found"))["kind"], "model_not_found")
+        self.assertEqual(
+            config.classify_api_error(RuntimeError("401 API_KEY_INVALID"))["kind"], "invalid_key"
+        )
+        self.assertEqual(
+            config.classify_api_error(RuntimeError("429 RESOURCE_EXHAUSTED quota"))["kind"], "quota"
+        )
+        self.assertEqual(
+            config.classify_api_error(RuntimeError("404 model not found"))["kind"], "model_not_found"
+        )
         self.assertEqual(config.classify_api_error(RuntimeError("request timed out"))["kind"], "timeout")
         self.assertEqual(config.classify_api_error(RuntimeError("Connection error"))["kind"], "network")
 
@@ -105,13 +119,15 @@ class ConfigAndErrorTests(unittest.TestCase):
         env_without_key = {k: v for k, v in os.environ.items() if k != "GOOGLE_API_KEY"}
         with (
             patch.dict(os.environ, env_without_key, clear=True),
-            patch.object(config, "_refresh_env_if_modified"),
+            patch.object(config, "dotenv_values", return_value={}),
             patch.object(config, "_read_streamlit_secret", return_value="FAKE_STREAMLIT_SECRET_123456"),
         ):
             self.assertEqual(config.get_google_api_key(), "FAKE_STREAMLIT_SECRET_123456")
 
 
-class RagPipelineTests(unittest.TestCase):
+class IsolatedLibrary(unittest.TestCase):
+    """Keep API and Streamlit tests off the developer's PDFs and vector store."""
+
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
@@ -119,6 +135,7 @@ class RagPipelineTests(unittest.TestCase):
         self.chroma_dir = self.root / "chroma_db"
         self.data_dir.mkdir()
         self.patches = [
+            patch.dict(os.environ, {"GOOGLE_API_KEY": ""}),
             patch.object(rag, "DATA_PATH", self.data_dir),
             patch.object(rag, "CHROMA_PATH", self.chroma_dir),
             patch.object(rag, "COLLECTION_NAME", "test_devmind_docs"),
@@ -130,13 +147,14 @@ class RagPipelineTests(unittest.TestCase):
     def tearDown(self) -> None:
         for p in reversed(self.patches):
             p.stop()
-        rag._release_chroma_handles()
         try:
             self.tmp.cleanup()
         except PermissionError:
             # ChromaDB HNSW mmap files may stay held by the Rust runtime on Windows until process exit.
             pass
 
+
+class RagPipelineTests(IsolatedLibrary):
     def test_save_uploaded_pdf_validates_and_deduplicates(self) -> None:
         bad = rag.save_uploaded_pdf("fake.pdf", b"not really a pdf")
         self.assertFalse(bad["ok"])
@@ -251,7 +269,9 @@ class RagPipelineTests(unittest.TestCase):
             {"source": "alpha.pdf", "page": 1, "relevance": 0.9},
         ]
         cits = rag.extract_citations(sources)
-        self.assertEqual([c["label"] for c in cits], ["alpha.pdf, p.1", "guide.pdf, p.2", "guide.pdf, p.10"])
+        self.assertEqual(
+            [c["label"] for c in cits], ["alpha.pdf, p.1", "guide.pdf, p.2", "guide.pdf, p.10"]
+        )
 
     def test_incremental_indexing_prunes_stale_chunks_on_modify(self) -> None:
         rag.save_uploaded_pdf("notes.pdf", _make_minimal_pdf("Version one of notes."))
@@ -311,7 +331,9 @@ class AgentWorkflowTests(unittest.TestCase):
     def test_retrieve_node_surfaces_errors_instead_of_swallowing(self) -> None:
         with (
             patch.object(agent, "rewrite_query_for_retrieval", return_value="test query"),
-            patch.object(agent, "retrieve_documents", side_effect=RuntimeError("Chroma connection failed")),
+            patch.object(
+                agent, "retrieve_documents", side_effect=RuntimeError("Chroma connection failed")
+            ),
         ):
             out = agent.retrieve_node({"query": "test query", "chat_history": []})
         self.assertEqual(out["sources"], [])
@@ -340,11 +362,18 @@ class AgentWorkflowTests(unittest.TestCase):
             SimpleNamespace(content="DevMind uses ChromaDB [guide.pdf, p.2]."),  # generate
         ]
         fake_sources = [
-            {"content": "ChromaDB stores embeddings.", "source": "guide.pdf", "page": 2, "relevance": 0.91},
+            {
+                "content": "ChromaDB stores embeddings.",
+                "source": "guide.pdf",
+                "page": 2,
+                "relevance": 0.91,
+            },
             {"content": "Extra detail on page 2.", "source": "guide.pdf", "page": 2, "relevance": 0.85},
         ]
         with (
-            patch.object(agent, "get_kb_stats", return_value={"indexed": True, "pdf_files": ["guide.pdf"]}),
+            patch.object(
+                agent, "get_kb_stats", return_value={"indexed": True, "pdf_files": ["guide.pdf"]}
+            ),
             patch.object(agent, "get_llm", return_value=fake_llm),
             patch.object(agent, "retrieve_documents", return_value=fake_sources),
         ):
@@ -363,8 +392,9 @@ class AgentWorkflowTests(unittest.TestCase):
         self.assertIsNone(res["error"])
 
 
-class FastApiEndpointTests(unittest.TestCase):
+class FastApiEndpointTests(IsolatedLibrary):
     def setUp(self) -> None:
+        super().setUp()
         self.client = TestClient(app)
 
     def test_health_and_documents(self) -> None:
@@ -413,7 +443,9 @@ class FastApiEndpointTests(unittest.TestCase):
             "mode": "RAG + Agent",
             "context": ["ctx"],
             "sources": [{"content": "DevMind", "source": "guide.pdf", "page": 1, "relevance": 0.9}],
-            "citations": [{"source": "guide.pdf", "page": 1, "label": "guide.pdf, p.1", "relevance": 0.9}],
+            "citations": [
+                {"source": "guide.pdf", "page": 1, "label": "guide.pdf, p.1", "relevance": 0.9}
+            ],
             "retrieval_error": None,
             "answer": "DevMind is an assistant [guide.pdf, p.1].",
             "error": None,
@@ -455,7 +487,7 @@ class FastApiEndpointTests(unittest.TestCase):
                 self.assertTrue(del_res.json()["file_deleted"])
 
 
-class StreamlitUiSmokeTests(unittest.TestCase):
+class StreamlitUiSmokeTests(IsolatedLibrary):
     def test_streamlit_app_renders_without_exceptions(self) -> None:
         from streamlit.testing.v1 import AppTest
 

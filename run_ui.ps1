@@ -7,4 +7,4 @@ if (-not (Test-Path ".\venv\Scripts\streamlit.exe")) {
 }
 
 Write-Host "Starting DevMind AI Streamlit UI at http://localhost:8501 ..." -ForegroundColor Cyan
-.\venv\Scripts\streamlit.exe run app/ui.py
+.\venv\Scripts\python.exe -m streamlit run app/ui.py --server.address 127.0.0.1

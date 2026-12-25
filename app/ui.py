@@ -6,16 +6,18 @@ import hashlib
 import os
 import sys
 from datetime import datetime
-from typing import Any, Dict, List
+from html import escape
+from typing import Any
 
 import streamlit as st
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from src.agent import ask_devmind
+from src.agent import ask_devmind, transcribe_audio_bytes
 from src.config import (
     GEMINI_CHAT_MODEL,
     GEMINI_EMBEDDING_MODEL,
+    get_google_api_key,
     is_api_key_configured,
     validate_api_key_live,
 )
@@ -28,131 +30,58 @@ from src.rag import (
 )
 
 st.set_page_config(
-    page_title="DevMind AI — Agentic RAG Assistant",
-    page_icon="🧠",
+    page_title="DevMind AI · Engineering workspace",
+    page_icon=":material/code_blocks:",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="auto",
 )
 
-CUSTOM_CSS = """
+st.markdown(
+    """
 <style>
-    .block-container {
-        padding-top: 3.2rem;
-        padding-bottom: 2.5rem;
-        max-width: 1100px;
-    }
-    .dm-hero {
-        background: linear-gradient(135deg, #111827 0%, #1e293b 55%, #1d4ed8 100%);
-        border: 1px solid rgba(148, 163, 184, 0.25);
-        border-radius: 16px;
-        padding: 1.35rem 1.6rem;
-        margin-bottom: 1.15rem;
-        color: #f8fafc;
-        box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18);
-    }
-    .dm-hero h1 {
-        margin: 0;
-        font-size: 1.85rem;
-        font-weight: 750;
-        letter-spacing: -0.02em;
-        color: #f8fafc;
-    }
-    .dm-hero p {
-        margin: 0.35rem 0 0.75rem 0;
-        color: #cbd5e1;
-        font-size: 0.96rem;
-    }
-    .dm-pill-row {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.45rem;
-    }
-    .dm-pill {
-        display: inline-block;
-        padding: 0.22rem 0.65rem;
-        border-radius: 999px;
-        font-size: 0.76rem;
-        font-weight: 600;
-        background: rgba(255, 255, 255, 0.12);
-        border: 1px solid rgba(255, 255, 255, 0.2);
-        color: #f1f5f9;
-    }
-    .dm-mode-badge {
-        display: inline-block;
-        padding: 0.18rem 0.6rem;
-        border-radius: 999px;
-        font-size: 0.74rem;
-        font-weight: 650;
-        margin-bottom: 0.45rem;
-    }
-    .dm-mode-rag {
-        background: rgba(59, 130, 246, 0.22);
-        color: #93c5fd;
-        border: 1px solid rgba(96, 165, 250, 0.45);
-    }
-    .dm-mode-direct {
-        background: rgba(16, 185, 129, 0.2);
-        color: #6ee7b7;
-        border: 1px solid rgba(52, 211, 153, 0.42);
-    }
-    .dm-mode-warn {
-        background: rgba(245, 158, 11, 0.2);
-        color: #fcd34d;
-        border: 1px solid rgba(251, 191, 36, 0.45);
-    }
-    .dm-mode-err {
-        background: rgba(239, 68, 68, 0.2);
-        color: #fca5a5;
-        border: 1px solid rgba(248, 113, 113, 0.45);
-    }
-    .dm-citation-bar {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.4rem;
-        margin: 0.6rem 0 0.4rem 0;
-        align-items: center;
-    }
-    .dm-citation-chip {
-        display: inline-block;
-        padding: 0.16rem 0.55rem;
-        border-radius: 6px;
-        font-size: 0.76rem;
-        font-weight: 600;
-        background: rgba(59, 130, 246, 0.18);
-        border: 1px solid rgba(96, 165, 250, 0.42);
-        color: #bfdbfe;
-    }
-    .dm-source-card {
-        padding: 0.65rem 0.85rem;
-        border-radius: 10px;
-        border: 1px solid rgba(148, 163, 184, 0.35);
-        background: rgba(148, 163, 184, 0.08);
-        margin-bottom: 0.55rem;
-    }
-    .dm-doc-status-ok { color: #4ade80; font-weight: 600; font-size: 0.76rem; }
-    .dm-doc-status-pending { color: #fbbf24; font-weight: 600; font-size: 0.76rem; }
-    .dm-empty-card {
-        border: 1px dashed rgba(148, 163, 184, 0.45);
-        border-radius: 14px;
-        padding: 1.25rem 1.4rem;
-        margin-bottom: 1rem;
-        background: rgba(148, 163, 184, 0.04);
-    }
+    .block-container {max-width: 970px; padding-top: 4.4rem; padding-bottom: 2rem;}
+    [data-testid="stSidebar"] {border-right: 1px solid #273342;}
+    [data-testid="stSidebarUserContent"] {padding-top: 1.75rem;}
+    .dm-brand {display: flex; align-items: center; gap: .7rem; margin-bottom: .5rem;
+               font-size: 1.18rem; font-weight: 700; letter-spacing: -.035em;}
+    .dm-mark {background: #45dac0; color: #09262a; display:inline-grid; place-items:center;
+              border-radius: 10px; height: 36px; width: 36px; font: 800 16px monospace;}
+    .dm-kicker {color:#63e4cd; font-size:.73rem; letter-spacing:.14em; font-weight:700;}
+    .dm-welcome {margin: 6vh 0 1.5rem;}
+    .dm-welcome h1 {font-size:clamp(2rem,4.3vw,3.45rem); line-height:1.1;
+                    letter-spacing:-.055em; font-weight:720; padding: .8rem 0;}
+    .dm-welcome p {max-width: 590px; color:#afbed0; font-size:1.04rem; line-height:1.6;}
+    .dm-mode-badge, .dm-citation-chip {display: inline-block; font-weight: 600; font-size: .8rem;
+                    border-radius: 6px; padding: .2rem .55rem; margin-bottom: .4rem;}
+    .dm-mode-rag {background:#113d37; color:#78efd6;}
+    .dm-mode-direct, .dm-citation-chip {background:#1a304e; color:#b4d4ff;}
+    .dm-mode-warn {background:#402d1d; color:#ffd79c;}
+    .dm-mode-err {background:#41232d; color:#ffbcc2;}
+    .dm-citation-bar {display:flex; flex-wrap:wrap; gap:.45rem; margin-top:.7rem;}
+    .dm-source-card {color:#ccdbea; font-size:.87rem; overflow-wrap:anywhere;}
+    .st-key-starters button {min-height:4.1rem; justify-content:flex-start; text-align:left;
+                             background:#141f2e; padding:.85rem 1rem; border:1px solid #304055;}
+    .st-key-starters button:hover {background:#192b3a; border-color:#45dac0;}
+    .st-key-starters button [data-testid="stIconMaterial"] {color:#58e1cb;}
+    [data-testid="stChatMessage"] {border-radius:14px; padding:1.05rem;}
+    @media(max-width:650px){.dm-welcome{margin-top:1rem;} .block-container{padding-top:3.8rem;}}
 </style>
-"""
-st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
-# Session state initialization
-if "messages" not in st.session_state:
-    st.session_state.messages = []
-if "processed_uploads" not in st.session_state:
-    st.session_state.processed_uploads = set()
-if "upload_feedback" not in st.session_state:
-    st.session_state.upload_feedback = []
-if "live_key_check" not in st.session_state:
-    st.session_state.live_key_check = None
-if "pending_prompt" not in st.session_state:
-    st.session_state.pending_prompt = None
+state = st.session_state
+state.setdefault("messages", [])
+state.setdefault("upload_version", 0)
+state.setdefault("voice_version", 0)
+state.setdefault("voice_error", None)
+state.setdefault("notices", [])
+state.setdefault("pending_prompt", None)
+state.setdefault("live_key_check", None)
+key_id = hashlib.sha256(get_google_api_key().encode()).hexdigest()
+if state.get("key_id") != key_id:
+    state.key_id = key_id
+    state.live_key_check = None
 
 
 def _format_size(num_bytes: int) -> str:
@@ -172,47 +101,45 @@ def _mode_badge_html(mode: str) -> str:
         cls = "dm-mode-warn"
     else:
         cls = "dm-mode-err"
-    return f'<span class="dm-mode-badge {cls}">{mode}</span>'
+    return f'<span class="dm-mode-badge {cls}">{escape(mode)}</span>'
 
 
-def _render_citations(citations: List[Dict[str, Any]]) -> None:
+def _render_citations(citations: list[dict[str, Any]]) -> None:
     if not citations:
         return
-    chips = "".join(
-        f'<span class="dm-citation-chip">📄 {c.get("label", f"{c.get("source")}, p.{c.get("page")}")}</span>'
-        for c in citations
-    )
-    st.markdown(
-        f'<div class="dm-citation-bar"><span style="font-size:0.78rem;font-weight:600;opacity:0.8;">Sources:</span>{chips}</div>',
-        unsafe_allow_html=True,
-    )
+    chips = "".join(f'<span class="dm-citation-chip">{escape(c["label"])}</span>' for c in citations)
+    st.markdown(f'<div class="dm-citation-bar">{chips}</div>', unsafe_allow_html=True)
 
 
 def _render_sources(
-    sources: List[Dict[str, Any]],
+    sources: list[dict[str, Any]],
     standalone_query: str = "",
     original_query: str = "",
 ) -> None:
     if not sources:
         return
-    with st.expander(f"Inspect Retrieved Chunks ({len(sources)})", expanded=False):
-        if standalone_query and original_query and standalone_query.strip().lower() != original_query.strip().lower():
+    with st.expander(f"Inspect excerpts ({len(sources)})", expanded=False):
+        if (
+            standalone_query
+            and original_query
+            and standalone_query.strip().lower() != original_query.strip().lower()
+        ):
             st.caption(f"Contextualized search query: `{standalone_query}`")
         for idx, src in enumerate(sources, start=1):
             relevance = src.get("relevance")
-            rel_text = f" · Relevance: **{relevance * 100:.0f}%**" if isinstance(relevance, (int, float)) else ""
+            rel_text = f" · Similarity {relevance:.2f}" if isinstance(relevance, (int, float)) else ""
             content_preview = src.get("content", "")
             if len(content_preview) > 550:
                 content_preview = content_preview[:550] + "..."
             st.markdown(
-                f'<div class="dm-source-card"><strong>{idx}. {src.get("source", "unknown.pdf")}</strong> '
-                f'— Page {src.get("page", "?")}{rel_text}</div>',
+                f'<div class="dm-source-card"><strong>{idx}. {escape(src.get("source", "unknown.pdf"))}</strong> '
+                f"— Page {escape(str(src.get('page', '?')))}{rel_text}</div>",
                 unsafe_allow_html=True,
             )
-            st.caption(content_preview)
+            st.text(content_preview)
 
 
-def _export_chat_markdown(messages: List[Dict[str, Any]]) -> str:
+def _export_chat_markdown(messages: list[dict[str, Any]]) -> str:
     lines = [
         "# DevMind AI Conversation Export",
         f"_Exported: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}_",
@@ -221,6 +148,8 @@ def _export_chat_markdown(messages: List[Dict[str, Any]]) -> str:
     for msg in messages:
         role_label = "User" if msg["role"] == "user" else f"DevMind AI ({msg.get('mode', 'Assistant')})"
         lines.append(f"## {role_label}")
+        if msg.get("retrieval_error"):
+            lines.append(f"> Search unavailable — {msg['retrieval_error']}")
         lines.append(msg.get("content", ""))
         cits = msg.get("citations") or []
         if cits:
@@ -231,304 +160,249 @@ def _export_chat_markdown(messages: List[Dict[str, Any]]) -> str:
 
 
 def _run_chat_turn(prompt: str) -> None:
-    history = [
-        {"role": m["role"], "content": m["content"], "mode": m.get("mode", "")}
-        for m in st.session_state.messages
-    ]
-
-    st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user"):
-        st.markdown(prompt)
-
-    with st.chat_message("assistant"):
-        with st.spinner("Routing query & generating response..."):
-            res = ask_devmind(prompt, chat_history=history)
-
-        st.markdown(_mode_badge_html(res["mode"]), unsafe_allow_html=True)
-
-        if res.get("retrieval_error"):
-            st.warning(f"Document retrieval failed: {res['retrieval_error']}")
-
-        if res["error"]:
-            st.error(res["answer"])
-        else:
-            st.markdown(res["answer"])
-
-        citations = res.get("citations", [])
-        _render_citations(citations)
-        _render_sources(
-            res.get("sources", []),
-            standalone_query=res.get("standalone_query", ""),
-            original_query=prompt,
-        )
-
-        st.session_state.messages.append(
+    history = [{k: m.get(k, "") for k in ("role", "content", "mode")} for m in state.messages]
+    with st.spinner("Checking context and drafting a response…"):
+        result = ask_devmind(prompt, chat_history=history)
+    state.messages.extend(
+        [
+            {"role": "user", "content": prompt},
             {
                 "role": "assistant",
-                "mode": res["mode"],
-                "content": res["answer"],
-                "sources": res.get("sources", []),
-                "citations": citations,
-                "standalone_query": res.get("standalone_query", ""),
+                "content": result["answer"],
                 "original_query": prompt,
-                "retrieval_error": res.get("retrieval_error"),
-                "error": res.get("error"),
-            }
-        )
+                **{
+                    k: result.get(k)
+                    for k in (
+                        "mode",
+                        "sources",
+                        "citations",
+                        "standalone_query",
+                        "retrieval_error",
+                        "error",
+                    )
+                },
+            },
+        ]
+    )
+    st.rerun()
 
 
-# Read KB stats once per render
+def _notice(result: dict) -> None:
+    level = "success" if result["ok"] else "error"
+    if result.get("status") == "duplicate" or result.get("already_indexed"):
+        level = "info"
+    state.notices.append((level, result["message"]))
+    if result.get("warning"):
+        state.notices.append(("warning", result["warning"]))
+
+
+def _manage_document(doc: dict) -> None:
+    name = doc["filename"]
+    with st.container(border=True):
+        st.text(name)
+        status = {
+            "indexed": f"Indexed · {doc['chunks']} chunks",
+            "outdated": "Reindex needed",
+            "unindexed": "Pending",
+            "duplicate": f"Copy of {doc['duplicate_of']}",
+        }[doc["status"]]
+        st.caption(f"{status} · {doc['pages']} pages · {_format_size(doc['size_bytes'])}")
+        with st.popover("Delete", icon=":material/delete_outline:"):
+            st.write("Permanently delete this PDF and its indexed excerpts?")
+            st.text(name)
+            if st.button("Confirm deletion", key=f"delete_{name}", type="primary"):
+                _notice(delete_document(name))
+                st.rerun()
+
+
 stats = get_kb_stats()
 key_configured = is_api_key_configured()
-
-# ---------------------------------------------------------------------------
-# Sidebar — System Status, Knowledge Base & Document Management
-# ---------------------------------------------------------------------------
+pending = len(stats["unindexed_files"])
+ready = len(stats["indexed_files"])
 with st.sidebar:
-    st.markdown("### System Status")
-    if key_configured:
-        live_status = st.session_state.live_key_check
-        if live_status and live_status.get("ok"):
-            st.success("API Key verified live")
-        elif live_status and not live_status.get("ok"):
-            st.error(live_status.get("message", "Live check failed."))
-        else:
-            st.info("API Key configured in `.env`")
-    else:
-        st.warning("API Key missing / placeholder")
-
-    st.caption(f"Chat: `{GEMINI_CHAT_MODEL}`")
-    st.caption(f"Embeddings: `{GEMINI_EMBEDDING_MODEL}`")
-
-    if st.button("Verify API Key & Models", use_container_width=True):
-        with st.spinner("Checking Gemini API..."):
-            st.session_state.live_key_check = validate_api_key_live()
-        st.rerun()
-
-    st.divider()
-    st.markdown("### Knowledge Base")
-
-    m1, m2, m3 = st.columns(3)
-    m1.metric("PDFs", stats["pdf_count"])
-    m2.metric("Chunks", stats["chunks"])
-    m3.metric("Pending", len(stats.get("unindexed_files", [])))
-
-    if stats.get("error"):
-        st.error(f"ChromaDB status error: {stats['error']}")
-    elif stats.get("unindexed_files"):
-        st.warning(
-            f"{len(stats['unindexed_files'])} document(s) pending indexing: "
-            + ", ".join(f"`{name}`" for name in stats["unindexed_files"][:4])
-        )
-    if stats.get("orphaned_sources"):
-        st.caption(
-            f"Stale indexed sources (missing file): {', '.join(stats['orphaned_sources'])}"
-        )
-
-    # Document uploader (deduplicated per session so reruns never re-save/spam)
-    allow_overwrite = st.checkbox(
-        "Allow overwriting same filename",
-        value=False,
-        help="Replaces an existing PDF in data/ if you upload a revised version with the same name.",
+    st.markdown(
+        '<div class="dm-brand"><span class="dm-mark">&lt;/&gt;</span>DevMind AI</div>',
+        unsafe_allow_html=True,
     )
-    uploaded_files = st.file_uploader(
-        "Upload PDF document(s)",
+    if st.button(
+        "New chat",
+        icon=":material/add:",
+        width="stretch",
+        key="reset_chat",
+        help="Clear this conversation and keep your library",
+    ):
+        state.messages = []
+        state.pending_prompt = None
+        st.rerun()
+    if state.messages:
+        st.download_button(
+            "Export chat",
+            data=_export_chat_markdown(state.messages),
+            mime="text/markdown",
+            file_name=f"devmind_{datetime.now():%Y%m%d_%H%M}.md",
+            icon=":material/download:",
+            width="stretch",
+        )
+    st.divider()
+    st.markdown("#### Document library")
+    st.caption(f"{ready} indexed  ·  {pending} pending  ·  {stats['chunks']} stored chunks")
+    for level, message in state.notices:
+        getattr(st, level)(message)
+    state.notices = []
+    if stats["error"]:
+        st.error(stats["error"])
+    if stats["orphaned_sources"]:
+        st.warning("Some source PDFs are missing. Their excerpts are excluded from searches.")
+    if pending:
+        st.caption("Index pending PDFs to include them in answers.")
+    replace = st.checkbox(
+        "Replace existing filenames", key="overwrite", help="Only enable when uploading a revision."
+    )
+    uploaded = st.file_uploader(
+        "Add PDFs",
         type=["pdf"],
         accept_multiple_files=True,
+        key=f"upload_{state.upload_version}",
+        label_visibility="collapsed",
     )
-    if uploaded_files:
-        new_feedback = []
-        for uf in uploaded_files:
-            raw_bytes = bytes(uf.getbuffer())
-            upload_token = f"{uf.name}:{hashlib.sha256(raw_bytes).hexdigest()[:16]}:{allow_overwrite}"
-            if upload_token in st.session_state.processed_uploads:
-                continue
-            save_res = save_uploaded_pdf(uf.name, raw_bytes, allow_overwrite=allow_overwrite)
-            st.session_state.processed_uploads.add(upload_token)
-            if save_res["ok"]:
-                level = "info" if save_res["status"] == "duplicate" else "success"
-            else:
-                level = "error"
-            new_feedback.append((level, save_res["message"]))
-        if new_feedback:
-            st.session_state.upload_feedback = new_feedback
-            st.rerun()
-
-    if st.session_state.upload_feedback:
-        for level, msg in st.session_state.upload_feedback:
-            if level == "success":
-                st.success(msg)
-            elif level == "info":
-                st.info(msg)
-            else:
-                st.error(msg)
-        if st.button("Dismiss upload notices", use_container_width=True):
-            st.session_state.upload_feedback = []
-            st.rerun()
-
-    col_idx1, col_idx2 = st.columns(2)
-    with col_idx1:
-        if st.button(
-            "Index New",
-            type="primary",
-            use_container_width=True,
-            help="Duplicate-safe incremental indexing (skips unchanged PDFs).",
-        ):
-            with st.spinner("Indexing new/updated PDFs..."):
-                result = build_vector_db(reset=False)
-            if result["ok"]:
-                st.toast(result["message"], icon="✅")
-                st.success(result["message"])
-                st.session_state.upload_feedback = []
-                st.rerun()
-            else:
-                st.error(result["message"])
-    with col_idx2:
-        if st.button(
-            "Full Rebuild",
-            use_container_width=True,
-            help="Re-embeds all PDFs after validating the API key.",
-        ):
-            with st.spinner("Rebuilding vector index..."):
-                result = build_vector_db(reset=True)
-            if result["ok"]:
-                st.toast(result["message"], icon="✅")
-                st.success(result["message"])
-                st.session_state.upload_feedback = []
-                st.rerun()
-            else:
-                st.error(result["message"])
-
-    # Per-document management list
-    docs_info = stats.get("documents", [])
-    if docs_info:
-        with st.expander(f"Manage Documents ({len(docs_info)})", expanded=True):
-            for doc in docs_info:
-                fname = doc["filename"]
-                status = doc["status"]
-                if status == "indexed":
-                    status_html = f'<span class="dm-doc-status-ok">● Indexed ({doc["chunks"]} ch.)</span>'
-                elif status == "outdated":
-                    status_html = '<span class="dm-doc-status-pending">● Outdated</span>'
-                else:
-                    status_html = '<span class="dm-doc-status-pending">● Not indexed</span>'
-
-                dcol1, dcol2 = st.columns([4, 1])
-                with dcol1:
-                    st.markdown(f"**`{fname}`**", unsafe_allow_html=False)
-                    st.markdown(
-                        f'{status_html} · {doc["pages"]} p. · {_format_size(doc["size_bytes"])}',
-                        unsafe_allow_html=True,
-                    )
-                with dcol2:
-                    if st.button("🗑️", key=f"del_{fname}", help=f"Delete {fname} and its chunks"):
-                        del_res = delete_document(fname)
-                        if del_res["ok"]:
-                            st.toast(del_res["message"], icon="🗑️")
-                            st.rerun()
-                        else:
-                            st.error(del_res["message"])
-
-    with st.expander("Reset Knowledge Base", expanded=False):
-        also_delete_pdfs = st.checkbox("Also delete PDF files from data/", value=False)
-        if st.button("Clear Knowledge Base", use_container_width=True):
-            clear_res = clear_vector_db(delete_files=also_delete_pdfs)
-            if clear_res["ok"]:
-                st.toast(clear_res["message"], icon="🧹")
-                st.session_state.upload_feedback = []
-                st.rerun()
-            else:
-                st.error(clear_res["message"])
-
-    st.divider()
-    st.markdown("### Conversation")
-    msg_count = len(st.session_state.messages)
-    st.caption(f"{msg_count} message(s) in current session")
-
-    if msg_count > 0:
-        st.download_button(
-            label="Export Chat (.md)",
-            data=_export_chat_markdown(st.session_state.messages),
-            file_name=f"devmind_chat_{datetime.now().strftime('%Y%m%d_%H%M')}.md",
-            mime="text/markdown",
-            use_container_width=True,
-        )
-    if st.button("Reset Chat History", use_container_width=True):
-        st.session_state.messages = []
-        st.session_state.pending_prompt = None
-        st.toast("Chat history cleared.", icon="💬")
+    if uploaded:
+        for file in uploaded:
+            _notice(save_uploaded_pdf(file.name, file.getvalue(), allow_overwrite=replace))
+        # Reset the widget so a rerun cannot restore a document the user deleted.
+        state.upload_version += 1
         st.rerun()
 
-# ---------------------------------------------------------------------------
-# Main Workspace — Hero Header, Setup Guidance & Chat
-# ---------------------------------------------------------------------------
-st.markdown(
-    f"""
-    <div class="dm-hero">
-        <h1>🧠 DevMind AI</h1>
-        <p>Agentic Engineering Assistant with Intelligent Routing, Deduplicated RAG, Conversational Memory &amp; Verified Page Citations.</p>
-        <div class="dm-pill-row">
-            <span class="dm-pill">LangGraph Router</span>
-            <span class="dm-pill">ChromaDB ({stats["chunks"]} chunks)</span>
-            <span class="dm-pill">{GEMINI_CHAT_MODEL}</span>
-            <span class="dm-pill">{GEMINI_EMBEDDING_MODEL}</span>
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+    if st.button(
+        "Index documents",
+        key="index",
+        type="primary",
+        width="stretch",
+        icon=":material/library_add:",
+        disabled=not stats["pdf_count"] or not key_configured,
+    ):
+        with st.spinner("Indexing changed PDFs…"):
+            _notice(build_vector_db(reset=False))
+        st.rerun()
+
+    if stats["documents"]:
+        with st.expander(f"Manage PDFs ({stats['pdf_count']})", expanded=True):
+            for document in stats["documents"]:
+                _manage_document(document)
+
+    with st.expander("Index settings", icon=":material/tune:"):
+        st.caption("A full rebuild embeds every PDF again and can use additional Gemini quota.")
+        if st.button(
+            "Full rebuild",
+            key="rebuild",
+            width="stretch",
+            disabled=not stats["pdf_count"] or not key_configured,
+        ):
+            with st.spinner("Rebuilding the library…"):
+                _notice(build_vector_db(reset=True))
+            st.rerun()
+        delete_files = st.checkbox("Also delete all PDFs", key="delete_pdfs")
+        with st.popover("Clear index", width="stretch"):
+            st.warning(
+                "Delete the index and every uploaded PDF?"
+                if delete_files
+                else "Clear the index and keep the PDFs?"
+            )
+            if st.button("Confirm clear", key="clear", type="primary"):
+                _notice(clear_vector_db(delete_files=delete_files))
+                st.rerun()
+
+    with st.expander("Gemini connection", icon=":material/cloud:", expanded=not key_configured):
+        st.caption(f"Chat · {GEMINI_CHAT_MODEL}")
+        st.caption(f"Search · {GEMINI_EMBEDDING_MODEL}")
+        if st.button("Verify key and models", width="stretch", key="verify"):
+            with st.spinner("Checking the model catalog…"):
+                state.live_key_check = validate_api_key_live()
+        if state.live_key_check:
+            check = state.live_key_check
+            (st.success if check["ok"] else st.error)(check["message"])
+        elif key_configured:
+            st.caption("Key configured. Live access unchecked.")
+        else:
+            st.warning("Add GOOGLE_API_KEY to your environment or Streamlit secrets.")
+    st.caption("Everyone with access shares this library. Chat history is local to this session.")
+
 
 if not key_configured:
-    st.warning(
-        "**Setup required:** `GOOGLE_API_KEY` is not configured. "
-        "Open `.env` in the project root, add your Gemini API key, save the file, and refresh."
+    st.warning("Set GOOGLE_API_KEY in .env or Streamlit secrets to enable chat and indexing.")
+if not state.messages:
+    intro = (
+        "Ask about your indexed PDFs and inspect the cited pages, or start with a software engineering question."
+        if ready
+        else "Ask a software engineering question, or add a PDF to your library and index it for answers with page citations."
     )
+    st.markdown(
+        '<div class="dm-welcome"><div class="dm-kicker">ENGINEERING ASSISTANT</div>'
+        f"<h1>What are you working on?</h1><p>{intro}</p></div>",
+        unsafe_allow_html=True,
+    )
+    suggestions = [
+        ("Summarize my PDFs with page citations", "description")
+        if ready
+        else ("Explain how vector search works", "search"),
+        ("Compare RAG and fine-tuning", "compare_arrows"),
+        ("List the key steps in my documents", "checklist")
+        if ready
+        else ("Design a scalable REST API", "account_tree"),
+        ("Show a Python debugging example", "bug_report"),
+    ]
+    with st.container(key="starters"):
+        columns = st.columns(2)
+        for i, (question, icon) in enumerate(suggestions):
+            if columns[i % 2].button(
+                question,
+                icon=f":material/{icon}:",
+                width="stretch",
+                key=f"starter_{i}",
+                disabled=not key_configured,
+            ):
+                state.pending_prompt = question
 
-# Render chat history
-for msg in st.session_state.messages:
-    with st.chat_message(msg["role"]):
-        if msg["role"] == "assistant" and msg.get("mode"):
+for msg in state.messages:
+    with st.chat_message(
+        msg["role"], avatar=":material/person:" if msg["role"] == "user" else ":material/code:"
+    ):
+        if msg.get("mode"):
             st.markdown(_mode_badge_html(msg["mode"]), unsafe_allow_html=True)
         if msg.get("retrieval_error"):
-            st.warning(f"Document retrieval failed: {msg['retrieval_error']}")
+            st.warning(f"Document search unavailable. {msg['retrieval_error']}")
         if msg.get("error"):
             st.error(msg["content"])
         else:
             st.markdown(msg["content"])
         if msg["role"] == "assistant":
-            _render_citations(msg.get("citations", []))
-            _render_sources(
-                msg.get("sources", []),
-                standalone_query=msg.get("standalone_query", ""),
-                original_query=msg.get("original_query", ""),
-            )
+            _render_citations(msg["citations"])
+            _render_sources(msg["sources"], msg["standalone_query"], msg["original_query"])
 
-# Empty state with starter prompt suggestions
-if not st.session_state.messages:
-    st.markdown(
-        '<div class="dm-empty-card">'
-        "<strong>Ready when you are.</strong> Ask a general software engineering question "
-        "(routed to <em>Direct GenAI</em>) or ask about your uploaded PDFs "
-        "(routed to <em>RAG + Agent</em> with exact page citations)."
-        "</div>",
-        unsafe_allow_html=True,
+with st.expander("Voice input", icon=":material/mic:", expanded=False):
+    st.caption("Speak your question and DevMind AI will transcribe it and reply.")
+    if state.voice_error:
+        st.warning(state.voice_error)
+        state.voice_error = None
+    recorded = st.audio_input(
+        "Record your question",
+        key=f"voice_{state.voice_version}",
+        disabled=not key_configured,
+        label_visibility="collapsed",
     )
-    suggestions = [
-        "Summarize the uploaded documents with citations",
-        "How does LangGraph route between RAG and Direct GenAI?",
-        "Compare RAG vs fine-tuning for enterprise docs",
-        "List the main best practices mentioned in my PDF",
-    ]
-    cols = st.columns(2)
-    for idx, text in enumerate(suggestions):
-        if cols[idx % 2].button(text, key=f"starter_{idx}", use_container_width=True):
-            st.session_state.pending_prompt = text
+    if recorded is not None:
+        audio_bytes = recorded.getvalue()
+        mime_type = getattr(recorded, "type", None) or "audio/wav"
+        with st.spinner("Transcribing your voice…"):
+            tx = transcribe_audio_bytes(audio_bytes, mime_type=mime_type)
+        state.voice_version += 1
+        if tx["ok"]:
+            state.pending_prompt = tx["text"]
+        else:
+            state.voice_error = tx["error"]
             st.rerun()
 
-# Execute clicked starter prompt or chat input
-pending = st.session_state.pending_prompt
-if pending:
-    st.session_state.pending_prompt = None
-    _run_chat_turn(pending)
-elif prompt := st.chat_input("Ask DevMind AI anything (supports follow-up questions)..."):
-    _run_chat_turn(prompt)
+typed = st.chat_input("Ask about your code or documents…", max_chars=8000, disabled=not key_configured)
+prompt = state.pending_prompt or typed
+if prompt and prompt.strip():
+    state.pending_prompt = None
+    _run_chat_turn(prompt.strip())
