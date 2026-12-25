@@ -35,7 +35,7 @@ from src.rag import (
 app = FastAPI(
     title="DevMind AI API",
     description="Generative AI + LangGraph Agentic Routing + ChromaDB RAG + Voice + Playbooks backend",
-    version="3.5.0",
+    version="4.0.0",
 )
 
 RATE_LIMIT_PER_MIN = max(1, int(os.getenv("API_RATE_LIMIT_PER_MIN", "60") or 60))

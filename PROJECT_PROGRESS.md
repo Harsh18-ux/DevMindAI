@@ -200,3 +200,10 @@ The earlier log below describes previous runs. The following checks apply to thi
   - Added curated `src/prompts.py` + `GET /prompts` + sidebar **Prompt templates** picker and **conversation search** filter in `app/ui.py`.
   - Added `tests/test_phase10.py` (4 new tests) and expanded `evals/benchmark.py` (`40 → 44` cases).
   - Tagged release **`v3.5.0`** and pushed to public GitHub.
+
+- [x] **Milestone 19: Phases 11 & 12 — Final Portfolio Release (`v4.0.0`)**
+  - Added `src/bookmarks.py` (deduplicated, redacted answer bookmarks + Markdown export) and anonymized `👍 / 👎` feedback via `telemetry.record_feedback()`, wired into `app/ui.py`.
+  - Added `SECURITY.md` and `docs/RELEASE_NOTES_v4.0.0.md`.
+  - Bumped API and JSON export version to `4.0.0`.
+  - Added `tests/test_v4_release.py` and expanded `evals/benchmark.py` (`44 → 50` cases).
+  - Tagged release **`v4.0.0`** and pushed to public GitHub.

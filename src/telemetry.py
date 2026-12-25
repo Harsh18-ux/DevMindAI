@@ -99,3 +99,21 @@ def load_telemetry_summary(
         "error_kinds": error_kinds,
         "recent": list(reversed(window[-25:])),
     }
+
+
+def record_feedback(
+    rating: str,
+    mode: str = "Assistant",
+    path: Path = TELEMETRY_PATH,
+) -> bool:
+    """Record anonymized thumbs up/down feedback without storing prompt or reply text."""
+    clean_rating = (rating or "").strip().lower()
+    if clean_rating not in {"up", "down"}:
+        return False
+    return record_event(
+        mode=f"feedback:{clean_rating}:{mode}",
+        latency_ms=0.0,
+        ok=(clean_rating == "up"),
+        error_kind=None if clean_rating == "up" else "user_downvote",
+        path=path,
+    )

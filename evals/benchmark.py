@@ -127,7 +127,7 @@ def run_benchmark() -> dict[str, Any]:
         client.post("/transcribe", files={"file": ("bad.txt", b"hi", "text/plain")}).status_code == 400,
     )
     record("phase5", "api_plan_rejects_empty", client.post("/plan", json={"goal": "   "}).status_code == 422)
-    record("phase5", "api_version_3_x", fastapi_app.version.startswith("3."))
+    record("phase5", "api_version_major", fastapi_app.version.startswith("4."))
 
     # Category 7: Phase 6 RAG Quality & Speech Formatting
     from evals.rag_eval import run_rag_eval
@@ -163,7 +163,7 @@ def run_benchmark() -> dict[str, Any]:
     exp_json = export.export_chat_json(sample_msgs)
     exp_html = export.export_chat_html(sample_msgs)
     record("phase9", "export_md_redacts", dummy not in exp_md and "doc.pdf, p.1" in exp_md)
-    record("phase9", "export_json_redacts", dummy not in exp_json and '"version": "3.4.0"' in exp_json)
+    record("phase9", "export_json_redacts", dummy not in exp_json and '"version": "4.0.0"' in exp_json)
     record("phase9", "export_html_escapes_xss", "<script>" not in exp_html and "&lt;script&gt;" in exp_html)
     record("phase9", "export_html_redacts", dummy not in exp_html)
 
@@ -177,6 +177,24 @@ def run_benchmark() -> dict[str, Any]:
     record("phase10", "api_process_time_header", bool(h_resp.headers.get("X-Process-Time-Ms")))
     record("phase10", "prompts_endpoint_ok", client.get("/prompts").status_code == 200 and len(prompts.list_prompt_templates()) >= 6)
     record("phase10", "vscode_workspace_exists", (config.PROJECT_ROOT / "DevMindAI.code-workspace").exists())
+
+    # Category 11: Final Release v4.0.0 (Bookmarks, Feedback, Security Policy & Docs)
+    from src import bookmarks
+
+    bms, added1 = bookmarks.add_bookmark([], f"Tip {dummy}", mode="RAG + Agent", citations=[{"source": "a.pdf", "page": 1, "label": "a.pdf, p.1"}])
+    bms2, added2 = bookmarks.add_bookmark(bms, f"Tip {dummy}", mode="RAG + Agent")
+    record("v4_release", "bookmark_dedup_and_redact", added1 and not added2 and dummy not in bms[0]["content"])
+    bm_md = bookmarks.export_bookmarks_markdown(bms)
+    record("v4_release", "bookmark_export_markdown", "a.pdf, p.1" in bm_md)
+    bms_rm = bookmarks.remove_bookmark(bms, bms[0]["id"])
+    record("v4_release", "bookmark_remove", len(bms_rm) == 0)
+    with tempfile.TemporaryDirectory() as tmp:
+        fb_path = Path(tmp) / "tel.jsonl"
+        ok_up = telemetry.record_feedback("up", mode="Direct GenAI", path=fb_path)
+        bad_fb = telemetry.record_feedback("invalid", path=fb_path)
+        record("v4_release", "feedback_telemetry_validated", ok_up and not bad_fb)
+    record("v4_release", "security_policy_present", (config.PROJECT_ROOT / "SECURITY.md").exists())
+    record("v4_release", "release_notes_v4_present", (config.PROJECT_ROOT / "docs/RELEASE_NOTES_v4.0.0.md").exists())
 
     elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
     by_category: dict[str, dict[str, Any]] = {}

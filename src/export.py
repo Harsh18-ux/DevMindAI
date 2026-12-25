@@ -61,7 +61,7 @@ def export_chat_json(messages: list[dict[str, Any]]) -> str:
         )
     payload = {
         "app": "DevMind AI",
-        "version": "3.4.0",
+        "version": "4.0.0",
         "exported_at": datetime.now().isoformat(timespec="seconds"),
         "message_count": len(safe_messages),
         "messages": safe_messages,

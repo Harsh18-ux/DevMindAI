@@ -37,7 +37,7 @@ class Phase9ExportTests(unittest.TestCase):
     def test_json_export_valid_and_redacted(self) -> None:
         raw = export.export_chat_json(self.messages)
         parsed = json.loads(raw)
-        self.assertEqual(parsed["version"], "3.4.0")
+        self.assertEqual(parsed["version"], "4.0.0")
         self.assertEqual(parsed["message_count"], 2)
         self.assertNotIn(self.dummy_key, raw)
         self.assertEqual(parsed["messages"][1]["citations"][0]["label"], "guide.pdf, p.2")

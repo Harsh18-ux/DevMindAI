@@ -2,6 +2,14 @@
 
 All notable changes to **DevMind AI** are documented in this file.
 
+## v4.0.0 — 2026-12-26 (Final Portfolio Release — Phases 11 & 12)
+- Added session answer **bookmarking / pinning** (`src/bookmarks.py`) with sidebar **Saved answers** viewer & Markdown export.
+- Added anonymized `👍 / 👎` **response feedback** logging (`src/telemetry.py` `record_feedback()`).
+- Added `SECURITY.md` and `docs/RELEASE_NOTES_v4.0.0.md`.
+- Bumped API (`app/api.py`) and JSON export (`src/export.py`) to `4.0.0`.
+- Expanded regression benchmark to **50/50** cases and automated tests to **86/86** (`tests/test_v4_release.py`).
+- Tagged official GitHub release **`v4.0.0`**.
+
 ## v3.5.0 — 2026-12-26 (Phase 10)
 - Added FastAPI middleware for `X-Request-ID`, `X-Process-Time-Ms`, and sliding-window per-client rate limiting (`API_RATE_LIMIT_PER_MIN`, HTTP `429` + `Retry-After`, `/health` exempt).
 - Added curated **Prompt Templates Library** (`src/prompts.py`, `GET /prompts`, and sidebar picker in `app/ui.py`) plus in-session **conversation search** filter.

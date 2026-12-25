@@ -16,8 +16,10 @@ import streamlit as st
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from src.agent import ask_devmind, transcribe_audio_bytes
+from src.bookmarks import add_bookmark, export_bookmarks_markdown, remove_bookmark
 from src.export import export_chat_html, export_chat_json, export_chat_markdown
 from src.prompts import list_prompt_templates
+from src.telemetry import record_feedback
 from src.config import (
     GEMINI_CHAT_MODEL,
     GEMINI_EMBEDDING_MODEL,
@@ -76,6 +78,8 @@ st.markdown(
 
 state = st.session_state
 state.setdefault("messages", [])
+state.setdefault("bookmarks", [])
+state.setdefault("feedback", {})
 state.setdefault("upload_version", 0)
 state.setdefault("voice_error", None)
 state.setdefault("notices", [])
@@ -305,6 +309,21 @@ with st.sidebar:
             ):
                 state.pending_prompt = tpl["prompt"].strip()
                 st.rerun()
+    if state.bookmarks:
+        with st.expander(f"Saved answers ({len(state.bookmarks)})", icon=":material/bookmark:", expanded=False):
+            for bm in state.bookmarks:
+                st.caption(f"**{bm['mode']}** · {bm['saved_at']}")
+                st.text(bm["content"][:180] + ("…" if len(bm["content"]) > 180 else ""))
+                if st.button("Remove", key=f"rm_bm_{bm['id']}", icon=":material/close:"):
+                    state.bookmarks = remove_bookmark(state.bookmarks, bm["id"])
+                    st.rerun()
+            st.download_button(
+                "Export saved (.md)",
+                data=export_bookmarks_markdown(state.bookmarks),
+                file_name=f"devmind_saved_{datetime.now():%Y%m%d_%H%M}.md",
+                mime="text/markdown",
+                width="stretch",
+            )
     st.divider()
     st.markdown("#### Document library")
     st.caption(f"{ready} indexed  ·  {pending} pending  ·  {stats['chunks']} stored chunks")
@@ -433,7 +452,7 @@ if len(state.messages) >= 2:
         label_visibility="collapsed",
     ).strip().lower()
 
-for msg in state.messages:
+for msg_idx, msg in enumerate(state.messages):
     if chat_search and chat_search not in str(msg.get("content", "")).lower():
         continue
     with st.chat_message(
@@ -452,6 +471,25 @@ for msg in state.messages:
             _render_sources(msg["sources"], msg["standalone_query"], msg["original_query"])
             if not msg.get("error"):
                 _render_read_aloud(msg["content"])
+                ac1, ac2, ac3, _ = st.columns([1, 1, 1, 6])
+                if ac1.button("Save", key=f"bm_{msg_idx}", icon=":material/bookmark_add:", help="Save answer"):
+                    updated, added = add_bookmark(
+                        state.bookmarks,
+                        msg["content"],
+                        mode=msg.get("mode") or "Assistant",
+                        citations=msg.get("citations"),
+                    )
+                    state.bookmarks = updated
+                    st.toast("Answer saved." if added else "Already saved.")
+                    st.rerun()
+                if ac2.button("👍", key=f"up_{msg_idx}", help="Helpful response"):
+                    state.feedback[msg_idx] = "up"
+                    record_feedback("up", mode=msg.get("mode") or "Assistant")
+                    st.toast("Thanks for the feedback!")
+                if ac3.button("👎", key=f"dn_{msg_idx}", help="Needs improvement"):
+                    state.feedback[msg_idx] = "down"
+                    record_feedback("down", mode=msg.get("mode") or "Assistant")
+                    st.toast("Feedback logged.")
 
 if state.voice_error:
     st.warning(state.voice_error)
