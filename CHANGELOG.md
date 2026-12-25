@@ -2,6 +2,14 @@
 
 All notable changes to **DevMind AI** are documented in this file.
 
+## v5.0.0 — 2026-12-26 (Accounts, Multi-User Workspaces & Web SPA)
+- Added SQLite-backed user accounts & opaque bearer sessions (`src/auth.py` — salted PBKDF2-HMAC-SHA256 password hashing, SHA-256 token storage, stdlib only).
+- Added owner-scoped multi-user isolated workspaces, persisted chat history, and bookmarks (`src/workspaces.py`).
+- Added FastAPI endpoints: `/auth/register`, `/auth/login`, `/auth/me`, `/auth/logout`, `/workspaces` CRUD, `/workspaces/{id}/messages`, `/workspaces/{id}/ask`, and `/workspaces/{id}/bookmarks` (`app/api.py`, `version="5.0.0"`).
+- Added modern zero-Node web SPA frontend (`frontend/index.html`, `frontend/styles.css`, `frontend/app.js`) served directly at `/web` with `run_web_app.ps1`.
+- Added `data_store/` to `.gitignore`, expanded `.dockerignore`, added `tests/test_v5_accounts_workspaces.py` (**89/89** tests) and **56/56** benchmark cases.
+- Tagged official GitHub release **`v5.0.0`**.
+
 ## v4.0.0 — 2026-12-26 (Final Portfolio Release — Phases 11 & 12)
 - Added session answer **bookmarking / pinning** (`src/bookmarks.py`) with sidebar **Saved answers** viewer & Markdown export.
 - Added anonymized `👍 / 👎` **response feedback** logging (`src/telemetry.py` `record_feedback()`).

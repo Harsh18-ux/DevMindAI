@@ -186,7 +186,7 @@ def run_eval(include_live: bool = False) -> dict[str, Any]:
 
     record: dict[str, Any] = {
         "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "phase": "Final Release (v4.0.0)",
+        "phase": "v5.0.0 (Accounts + Workspaces + Web SPA)",
         "overall_ok": overall_ok,
         "tests": tests,
         "security": security,

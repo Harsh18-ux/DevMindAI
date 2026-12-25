@@ -207,3 +207,11 @@ The earlier log below describes previous runs. The following checks apply to thi
   - Bumped API and JSON export version to `4.0.0`.
   - Added `tests/test_v4_release.py` and expanded `evals/benchmark.py` (`44 → 50` cases).
   - Tagged release **`v4.0.0`** and pushed to public GitHub.
+
+- [x] **Milestone 20: v5.0.0 — User Accounts, Multi-User Workspaces & Modern Web SPA**
+  - Added stdlib SQLite authentication (`src/auth.py`: salted PBKDF2-HMAC-SHA256, SHA-256 session token hashes, 7-day expiry, constant-time compare).
+  - Added owner-scoped multi-user workspaces, persisted chat history & bookmarks (`src/workspaces.py`).
+  - Added FastAPI `/auth/*` and `/workspaces/*` endpoints + mounted zero-Node web SPA at `/web` (`app/api.py`, `version="5.0.0"`).
+  - Built `frontend/index.html`, `frontend/styles.css`, `frontend/app.js`, and `run_web_app.ps1` (Node.js not installed locally, so zero-Node ES-module SPA guarantees 100% runnable verification).
+  - Added `data_store/` to `.gitignore`, allowlisted new runtime modules & `frontend/` in `.dockerignore`, added `tests/test_v5_accounts_workspaces.py`, expanded benchmark to **56 cases**.
+  - Tagged release **`v5.0.0`** and pushed to public GitHub.

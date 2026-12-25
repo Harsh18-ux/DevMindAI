@@ -127,7 +127,7 @@ def run_benchmark() -> dict[str, Any]:
         client.post("/transcribe", files={"file": ("bad.txt", b"hi", "text/plain")}).status_code == 400,
     )
     record("phase5", "api_plan_rejects_empty", client.post("/plan", json={"goal": "   "}).status_code == 422)
-    record("phase5", "api_version_major", fastapi_app.version.startswith("4."))
+    record("phase5", "api_version_major", fastapi_app.version.startswith(("4.", "5.")))
 
     # Category 7: Phase 6 RAG Quality & Speech Formatting
     from evals.rag_eval import run_rag_eval
@@ -195,6 +195,22 @@ def run_benchmark() -> dict[str, Any]:
         record("v4_release", "feedback_telemetry_validated", ok_up and not bad_fb)
     record("v4_release", "security_policy_present", (config.PROJECT_ROOT / "SECURITY.md").exists())
     record("v4_release", "release_notes_v4_present", (config.PROJECT_ROOT / "docs/RELEASE_NOTES_v4.0.0.md").exists())
+
+    # Category 12: v5.0.0 Accounts, Multi-User Workspaces & Web SPA
+    from src import auth as auth_mod, workspaces as ws_mod
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        dbp = Path(tmp) / "bench_users.sqlite3"
+        r1 = auth_mod.register_user("bench_u1", "SecurePass!1", db_path=dbp)
+        r2 = auth_mod.register_user("bench_u2", "SecurePass!2", db_path=dbp)
+        record("v5_platform", "auth_register_issues_token", r1["ok"] and bool(r1.get("token")))
+        record("v5_platform", "auth_rejects_bad_pw", not auth_mod.authenticate_user("bench_u1", "wrong", db_path=dbp)["ok"])
+        ws1_id = r1["default_workspace"]["id"]
+        isolated = not ws_mod.get_workspace_messages(r2["user"]["id"], ws1_id, db_path=dbp)["ok"]
+        record("v5_platform", "workspace_isolation_enforced", isolated)
+        record("v5_platform", "auth_logout_revokes", auth_mod.logout_token(r1["token"], db_path=dbp) and auth_mod.get_user_by_token(r1["token"], db_path=dbp) is None)
+    record("v5_platform", "web_spa_served", client.get("/web/").status_code == 200)
+    record("v5_platform", "api_version_5", fastapi_app.version.startswith("5."))
 
     elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
     by_category: dict[str, dict[str, Any]] = {}

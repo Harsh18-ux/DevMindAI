@@ -9,5 +9,12 @@
 !src/config.py
 !src/agent.py
 !src/rag.py
+!src/auth.py
+!src/workspaces.py
+!src/bookmarks.py
+!src/export.py
+!src/prompts.py
+!src/telemetry.py
+!frontend/**
 !.streamlit/config.toml
 !data/README.txt

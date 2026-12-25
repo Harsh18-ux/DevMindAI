@@ -7,11 +7,13 @@ import sys
 import threading
 import time
 from collections import defaultdict, deque
+from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -34,9 +36,13 @@ from src.rag import (
 
 app = FastAPI(
     title="DevMind AI API",
-    description="Generative AI + LangGraph Agentic Routing + ChromaDB RAG + Voice + Playbooks backend",
-    version="4.0.0",
+    description="Generative AI + LangGraph Agentic Routing + ChromaDB RAG + Accounts + Workspaces + Web SPA",
+    version="5.0.0",
 )
+
+_FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+if _FRONTEND_DIR.exists():
+    app.mount("/web", StaticFiles(directory=str(_FRONTEND_DIR), html=True), name="web")
 
 RATE_LIMIT_PER_MIN = max(1, int(os.getenv("API_RATE_LIMIT_PER_MIN", "60") or 60))
 _RATE_WINDOW_SEC = 60.0
@@ -297,4 +303,230 @@ def api_run_plan(payload: PlanRequest) -> dict[str, Any]:
     res = run_plan(payload.goal)
     if not res["ok"]:
         raise HTTPException(status_code=400, detail=res["error"])
+    return res
+
+
+# ---------------------------------------------------------------------------
+# Accounts & Multi-User Isolated Workspaces (v5.0.0)
+# ---------------------------------------------------------------------------
+class RegisterRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    username: str = Field(..., min_length=3, max_length=32)
+    password: str = Field(..., min_length=8, max_length=128)
+    display_name: str = Field(default="", max_length=60)
+
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    username: str = Field(..., min_length=1, max_length=32)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class WorkspaceRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    name: str = Field(..., min_length=1, max_length=80)
+    description: str = Field(default="", max_length=300)
+
+
+class WorkspaceAskRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    query: str = Field(..., min_length=1, max_length=8000)
+
+
+class WorkspaceBookmarkRequest(BaseModel):
+    content: str = Field(..., min_length=1, max_length=32000)
+    mode: str = Field(default="Assistant", max_length=64)
+    citations: list[dict[str, Any]] = Field(default_factory=list)
+
+
+def _extract_bearer(authorization: str | None) -> str:
+    if not authorization:
+        return ""
+    parts = authorization.strip().split(" ", 1)
+    if len(parts) == 2 and parts[0].lower() == "bearer":
+        return parts[1].strip()
+    return ""
+
+
+def _require_user(authorization: Annotated[str | None, Header()] = None) -> dict[str, Any]:
+    from src.auth import get_user_by_token
+
+    token = _extract_bearer(authorization)
+    user = get_user_by_token(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    return user
+
+
+@app.post("/auth/register")
+def api_register(payload: RegisterRequest) -> dict[str, Any]:
+    from src.auth import register_user
+
+    res = register_user(payload.username, payload.password, payload.display_name)
+    if not res["ok"]:
+        code = 409 if res.get("kind") == "conflict" else 400
+        raise HTTPException(status_code=code, detail=res["error"])
+    return res
+
+
+@app.post("/auth/login")
+def api_login(payload: LoginRequest) -> dict[str, Any]:
+    from src.auth import authenticate_user
+
+    res = authenticate_user(payload.username, payload.password)
+    if not res["ok"]:
+        raise HTTPException(status_code=401, detail=res["error"])
+    return res
+
+
+@app.get("/auth/me")
+def api_me(user: Annotated[dict[str, Any], Depends(_require_user)]) -> dict[str, Any]:
+    return {"user": user}
+
+
+@app.post("/auth/logout")
+def api_logout(authorization: Annotated[str | None, Header()] = None) -> dict[str, Any]:
+    from src.auth import logout_token
+
+    token = _extract_bearer(authorization)
+    revoked = logout_token(token)
+    return {"ok": True, "revoked": revoked}
+
+
+@app.get("/workspaces")
+def api_list_workspaces(user: Annotated[dict[str, Any], Depends(_require_user)]) -> dict[str, Any]:
+    from src.workspaces import list_workspaces
+
+    items = list_workspaces(user["id"])
+    return {"count": len(items), "workspaces": items}
+
+
+@app.post("/workspaces")
+def api_create_workspace(
+    payload: WorkspaceRequest,
+    user: Annotated[dict[str, Any], Depends(_require_user)],
+) -> dict[str, Any]:
+    from src.workspaces import create_workspace
+
+    res = create_workspace(user["id"], payload.name, payload.description)
+    if not res["ok"]:
+        raise HTTPException(status_code=400, detail=res["error"])
+    return res
+
+
+@app.delete("/workspaces/{workspace_id}")
+def api_delete_workspace(
+    workspace_id: int,
+    user: Annotated[dict[str, Any], Depends(_require_user)],
+) -> dict[str, Any]:
+    from src.workspaces import delete_workspace
+
+    res = delete_workspace(user["id"], workspace_id)
+    if not res["ok"]:
+        raise HTTPException(status_code=404, detail=res["error"])
+    return res
+
+
+@app.get("/workspaces/{workspace_id}/messages")
+def api_get_workspace_messages(
+    workspace_id: int,
+    user: Annotated[dict[str, Any], Depends(_require_user)],
+) -> dict[str, Any]:
+    from src.workspaces import get_workspace_messages
+
+    res = get_workspace_messages(user["id"], workspace_id)
+    if not res["ok"]:
+        raise HTTPException(status_code=404, detail=res["error"])
+    return res
+
+
+@app.delete("/workspaces/{workspace_id}/messages")
+def api_clear_workspace_messages(
+    workspace_id: int,
+    user: Annotated[dict[str, Any], Depends(_require_user)],
+) -> dict[str, Any]:
+    from src.workspaces import clear_workspace_messages
+
+    res = clear_workspace_messages(user["id"], workspace_id)
+    if not res["ok"]:
+        raise HTTPException(status_code=404, detail=res["error"])
+    return res
+
+
+@app.post("/workspaces/{workspace_id}/ask", response_model=AskResponse)
+def api_workspace_ask(
+    workspace_id: int,
+    payload: WorkspaceAskRequest,
+    user: Annotated[dict[str, Any], Depends(_require_user)],
+) -> AskResponse:
+    from src.workspaces import append_workspace_message, get_workspace_messages
+
+    hist_res = get_workspace_messages(user["id"], workspace_id, limit=30)
+    if not hist_res["ok"]:
+        raise HTTPException(status_code=404, detail=hist_res["error"])
+
+    history = [
+        {"role": m["role"], "content": m["content"], "mode": m.get("mode")}
+        for m in hist_res["messages"]
+    ]
+    result = ask_devmind(payload.query, chat_history=history)
+    if result["error"]:
+        raise HTTPException(status_code=_error_status(result.get("error_kind")), detail=result["error"])
+
+    append_workspace_message(user["id"], workspace_id, "user", payload.query)
+    append_workspace_message(
+        user["id"],
+        workspace_id,
+        "assistant",
+        result["answer"],
+        mode=result.get("mode"),
+        citations=result.get("citations") or [],
+    )
+    return AskResponse(**result)
+
+
+@app.get("/workspaces/{workspace_id}/bookmarks")
+def api_list_workspace_bookmarks(
+    workspace_id: int,
+    user: Annotated[dict[str, Any], Depends(_require_user)],
+) -> dict[str, Any]:
+    from src.workspaces import list_workspace_bookmarks
+
+    res = list_workspace_bookmarks(user["id"], workspace_id)
+    if not res["ok"]:
+        raise HTTPException(status_code=404, detail=res["error"])
+    return res
+
+
+@app.post("/workspaces/{workspace_id}/bookmarks")
+def api_add_workspace_bookmark(
+    workspace_id: int,
+    payload: WorkspaceBookmarkRequest,
+    user: Annotated[dict[str, Any], Depends(_require_user)],
+) -> dict[str, Any]:
+    from src.workspaces import add_workspace_bookmark
+
+    res = add_workspace_bookmark(
+        user["id"],
+        workspace_id,
+        payload.content,
+        mode=payload.mode,
+        citations=payload.citations,
+    )
+    if not res["ok"]:
+        raise HTTPException(status_code=404, detail=res["error"])
+    return res
+
+
+@app.delete("/workspaces/{workspace_id}/bookmarks/{bookmark_id}")
+def api_delete_workspace_bookmark(
+    workspace_id: int,
+    bookmark_id: str,
+    user: Annotated[dict[str, Any], Depends(_require_user)],
+) -> dict[str, Any]:
+    from src.workspaces import delete_workspace_bookmark
+
+    res = delete_workspace_bookmark(user["id"], workspace_id, bookmark_id)
+    if not res["ok"]:
+        raise HTTPException(status_code=404, detail=res["error"])
     return res

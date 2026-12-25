@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DevMind AI · Multi-User Workspace</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Auth Screen -->
+  <main id="authView" class="auth-shell">
+    <section class="auth-card">
+      <div class="brand-row">
+        <span class="brand-mark">&lt;/&gt;</span>
+        <div>
+          <h1>DevMind AI</h1>
+          <p class="muted">Multi-user engineering workspace · v5.0</p>
+        </div>
+      </div>
+
+      <div class="tab-bar">
+        <button id="loginTab" class="tab active" type="button">Sign in</button>
+        <button id="registerTab" class="tab" type="button">Create account</button>
+      </div>
+
+      <form id="authForm" autocomplete="on">
+        <label>
+          <span>Username</span>
+          <input id="authUsername" type="text" required minlength="3" maxlength="32" placeholder="harsh_dev" />
+        </label>
+        <label id="displayNameWrap" class="hidden">
+          <span>Display name</span>
+          <input id="authDisplayName" type="text" maxlength="60" placeholder="Harsh Kumar" />
+        </label>
+        <label>
+          <span>Password</span>
+          <input id="authPassword" type="password" required minlength="8" maxlength="128" placeholder="At least 8 characters" />
+        </label>
+        <p id="authError" class="error-banner hidden"></p>
+        <button id="authSubmit" class="btn-primary full" type="submit">Sign in</button>
+      </form>
+      <p class="foot-note">Accounts &amp; workspaces are isolated locally in SQLite with salted PBKDF2 hashing.</p>
+    </section>
+  </main>
+
+  <!-- Main Workspace App -->
+  <div id="appView" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="brand-row compact">
+        <span class="brand-mark">&lt;/&gt;</span>
+        <strong>DevMind AI</strong>
+      </div>
+
+      <div class="user-card">
+        <div>
+          <div id="userDisplay" class="user-name">User</div>
+          <div id="userHandle" class="muted small">@user</div>
+        </div>
+        <button id="logoutBtn" class="btn-ghost small-btn" type="button">Sign out</button>
+      </div>
+
+      <section class="side-section">
+        <div class="section-head">
+          <span>WORKSPACES</span>
+          <button id="newWsBtn" class="btn-icon" title="New workspace" type="button">+</button>
+        </div>
+        <ul id="workspaceList" class="ws-list"></ul>
+      </section>
+
+      <section class="side-section">
+        <div class="section-head"><span>PROMPT TEMPLATES</span></div>
+        <div id="promptList" class="prompt-list"></div>
+      </section>
+
+      <section class="side-section">
+        <div class="section-head"><span>SAVED ANSWERS</span></div>
+        <div id="bookmarkList" class="bookmark-list"></div>
+      </section>
+
+      <div class="side-actions">
+        <button id="exportBtn" class="btn-ghost full" type="button">Export chat (JSON)</button>
+        <button id="clearChatBtn" class="btn-ghost full" type="button">Clear workspace chat</button>
+      </div>
+    </aside>
+
+    <section class="chat-pane">
+      <header class="chat-header">
+        <div>
+          <h2 id="wsTitle">Default Workspace</h2>
+          <p id="wsDesc" class="muted small">Your private DevMind AI workspace.</p>
+        </div>
+        <span id="statusPill" class="pill">Ready</span>
+      </header>
+
+      <div id="messages" class="messages"></div>
+
+      <form id="chatForm" class="composer">
+        <input id="chatInput" type="text" maxlength="8000" placeholder="Ask about your code or documents…" autocomplete="off" />
+        <button id="micBtn" class="btn-icon mic" type="button" title="Voice input">🎙</button>
+        <button id="sendBtn" class="btn-primary send" type="submit" title="Send">↑</button>
+      </form>
+    </section>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

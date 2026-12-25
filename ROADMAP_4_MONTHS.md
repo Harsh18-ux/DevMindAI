@@ -84,6 +84,7 @@ Hosted Gemini API weights are **not** retrained locally. Real computer-use assis
 | W1 (Phase 9 v3.4.0) | 2026-12-26 | Phase 9 | 79/79 | 100.0% | 4/4 (100%) | Benchmark `40/40`; added Markdown/JSON/printable HTML exporter (`src/export.py`), tagged release `v3.4.0` |
 | W1 (Phase 10 v3.5.0) | 2026-12-26 | Phase 10 | 83/83 | 100.0% | 4/4 (100%) | Benchmark `44/44`; added API rate-limit/request-ID middleware, Prompt Library, chat search, `DevMindAI.code-workspace`, public repo verified, tagged `v3.5.0` |
 | W1 (Final v4.0.0) | 2026-12-26 | Release v4.0 | 86/86 | 100.0% | 4/4 (100%) | Benchmark `50/50`; added bookmarks, `👍/👎` feedback, `SECURITY.md`, release notes, tagged `v4.0.0` |
+| W1 (Platform v5.0.0) | 2026-12-26 | v5.0 Platform | 89/89 | 100.0% | 4/4 (100%) | Benchmark `56/56`; SQLite user accounts, isolated multi-user workspaces, `/web` SPA (`frontend/`), tagged `v5.0.0` |
 | W2 | — | Phase 1 | — | — | — | — |
 | W3 | — | Phase 1 | — | — | — | — |
 | W4 | — | Phase 1 | — | — | — | — |
