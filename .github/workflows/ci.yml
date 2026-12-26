@@ -46,4 +46,6 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           docker build -t devmind-ai:ci .
-          docker run --rm devmind-ai:ci python -c "import app.api, streamlit"
+          docker run --rm devmind-ai:ci python -c "import app.api, src.auth, src.workspaces, src.planner, src.playbooks; from streamlit.testing.v1 import AppTest; from pathlib import Path; assert Path('frontend/index.html').is_file(); src.auth.init_db(); assert not AppTest.from_file('app/ui.py', default_timeout=45).run().exception"
+          cp .env.example .env
+          docker compose --profile api config --quiet

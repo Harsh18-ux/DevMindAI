@@ -12,13 +12,17 @@ RUN python -m pip install -r requirements.txt && python -m pip check
 
 # Copy application source (secrets, venv, local uploads, and chroma_db are excluded via .dockerignore)
 COPY app/__init__.py app/api.py app/ui.py app/healthcheck.py ./app/
+COPY app/assets/orion_release_notes.pdf ./app/assets/orion_release_notes.pdf
 COPY src/__init__.py src/config.py src/rag.py src/agent.py ./src/
+COPY src/auth.py src/workspaces.py src/bookmarks.py src/export.py src/prompts.py src/telemetry.py ./src/
+COPY src/playbooks.py src/planner.py src/desktop_agent.py ./src/
+COPY frontend/index.html frontend/styles.css frontend/app.js ./frontend/
 COPY .streamlit/config.toml ./.streamlit/config.toml
 COPY data/README.txt ./data/README.txt
 
 # Ensure persistent directories exist
-RUN useradd --create-home --uid 10001 devmind && mkdir -p /app/data /app/chroma_db \
-    && chown -R devmind:devmind /app/data /app/chroma_db
+RUN useradd --create-home --uid 10001 devmind && mkdir -p /app/data /app/chroma_db /app/logs /app/data_store \
+    && chown -R devmind:devmind /app/data /app/chroma_db /app/logs /app/data_store
 USER devmind
 
 EXPOSE 8501 8000

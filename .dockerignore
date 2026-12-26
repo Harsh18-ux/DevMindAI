@@ -5,6 +5,7 @@
 !app/api.py
 !app/ui.py
 !app/healthcheck.py
+!app/assets/orion_release_notes.pdf
 !src/__init__.py
 !src/config.py
 !src/agent.py
@@ -15,6 +16,11 @@
 !src/export.py
 !src/prompts.py
 !src/telemetry.py
-!frontend/**
+!src/playbooks.py
+!src/planner.py
+!src/desktop_agent.py
+!frontend/index.html
+!frontend/styles.css
+!frontend/app.js
 !.streamlit/config.toml
 !data/README.txt

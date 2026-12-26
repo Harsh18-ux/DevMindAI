@@ -58,6 +58,7 @@ _IGNORED_DIRS = {
     ".pytest_cache",
     "node_modules",
     "chroma_db",
+    "data_store",
     "logs",
     ".idea",
 }

@@ -179,7 +179,7 @@ def get_workspace_messages(
             SELECT id, role, mode, content, citations_json, created_at
             FROM workspace_messages
             WHERE workspace_id = ?
-            ORDER BY id ASC
+            ORDER BY id DESC
             LIMIT ?
             """,
             (workspace_id, max(1, min(limit, 500))),
@@ -193,7 +193,7 @@ def get_workspace_messages(
             "citations": json.loads(r["citations_json"] or "[]"),
             "created_at": r["created_at"],
         }
-        for r in rows
+        for r in reversed(rows)
     ]
     return {"ok": True, "messages": messages, "error": None}
 

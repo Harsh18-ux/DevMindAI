@@ -75,7 +75,9 @@
         <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
           <input id="wsPdfInput" type="file" accept=".pdf" style="font-size:0.74rem;max-width:100%;" />
           <button id="wsIndexBtn" class="btn-ghost small-btn" type="button">Index PDFs</button>
+          <button id="wsRebuildBtn" class="btn-ghost small-btn" type="button">Full rebuild</button>
         </div>
+        <div id="wsDocuments" aria-live="polite"></div>
       </section>
 
       <section class="side-section">

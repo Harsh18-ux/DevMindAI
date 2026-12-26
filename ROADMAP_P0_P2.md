@@ -1,0 +1,22 @@
+# P0–P2 Roadmap Tracker
+
+Incremental engineering roadmap for **DevMind AI** (`Harsh18-ux/DevMindAI`). Each milestone is implemented, tested, committed with its real timestamp, and pushed one step at a time.
+
+## Milestones
+
+- [x] **1. [P0] Bundled sample PDF + 1-click loader + starter questions**
+  - Added 2-page `app/assets/orion_release_notes.pdf` (Project Orion v2.4 release notes), included in `Dockerfile` and `.dockerignore`.
+  - Added 1-click **Load sample PDF** button in `app/ui.py` sidebar (auto-indexes when `GOOGLE_API_KEY` is configured; saves safely with instructions when unset).
+  - Added 2 sample-specific welcome starter questions when `orion_release_notes.pdf` is indexed.
+  - Added `tests/test_sample_pdf.py`.
+- [ ] **2. [P0] Per-session rate limit & optional BYO Gemini API key** on `app/ui.py`.
+- [ ] **3. [P0] Session-scoped upload isolation / privacy badge** on `app/ui.py`.
+- [ ] **4. [P0] Align README (Live on Cloud vs Local Only)** & draft next release notes.
+- [ ] **5. [P1] Wire `frontend/app.js` to `POST /ask/stream` (SSE token streaming).**
+- [ ] **6. [P1] Replace `alert()` / `confirm()` in `frontend/app.js`** with inline toast & confirmation modal UI.
+- [ ] **7. [P1] `HttpOnly; SameSite=Lax` cookie auth (+ CSRF, Secure behind HTTPS)** alongside bearer header support.
+- [ ] **8. [P1] Click-to-preview PDF excerpt modal** for citations + explicit warning for scanned/image PDFs.
+- [ ] **9. [P2] Expanded noisy multi-doc RAG benchmark (40+ Q&As)** reporting Recall@5, MRR, citation precision, and latency percentiles.
+- [ ] **10. [P2] Structured JSON logging & Prometheus `/metrics` endpoint** in `app/api.py`.
+- [ ] **11. [P2] Persistent storage Compose profile / blueprint & smoke-test scripts.**
+- [ ] **12. [P2] Mobile/accessibility polish, final full test + release check audit.**

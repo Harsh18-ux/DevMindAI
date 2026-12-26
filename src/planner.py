@@ -35,6 +35,7 @@ _ALL_TOOLS = _READ_ONLY_TOOLS | _APPROVAL_TOOLS
 
 class PlannerState(TypedDict, total=False):
     goal: str
+    allow_desktop: bool
     root: str
     steps: list[dict[str, str]]
     step_index: int
@@ -137,7 +138,23 @@ def execute_step_node(state: PlannerState) -> dict[str, Any]:
     tool = step["tool"]
     arg = step.get("arg", "")
 
-    if tool in _APPROVAL_TOOLS:
+    if not state.get("allow_desktop", True) and tool in {
+        "list_files",
+        "read_file",
+        "search_text",
+        "analyze_screen",
+    }:
+        results.append(
+            {
+                "step": idx + 1,
+                "tool": tool,
+                "arg": redact_secrets(arg),
+                "ok": False,
+                "status": "blocked",
+                "output": "Local files and screen capture require the desktop CLI.",
+            }
+        )
+    elif tool in _APPROVAL_TOOLS:
         approval_item = {
             "step": idx + 1,
             "tool": tool,
@@ -238,8 +255,7 @@ def finalize_node(state: PlannerState) -> dict[str, Any]:
         return {"summary": state.get("error") or "No steps were executed."}
 
     trace = "\n".join(
-        f"Step {r['step']} [{r['tool']}] ({r['status']}): {str(r['output'])[:500]}"
-        for r in results
+        f"Step {r['step']} [{r['tool']}] ({r['status']}): {str(r['output'])[:500]}" for r in results
     )
     try:
         llm = get_llm()
@@ -258,7 +274,9 @@ def finalize_node(state: PlannerState) -> dict[str, Any]:
         summary = _extract_text(resp.content)
     except Exception:
         ok_count = sum(1 for r in results if r.get("ok"))
-        summary = f"Completed {ok_count}/{len(results)} planned step(s). Pending approvals: {len(pending)}."
+        summary = (
+            f"Completed {ok_count}/{len(results)} planned step(s). Pending approvals: {len(pending)}."
+        )
 
     log_desktop_action(
         "planner_run",
@@ -294,6 +312,8 @@ devmind_planner = _build_planner_graph()
 def run_plan(
     goal: str,
     root: Path = PROJECT_ROOT,
+    *,
+    allow_desktop: bool = True,
 ) -> dict[str, Any]:
     """Run the bounded multi-step LangGraph planner and return a structured result."""
     clean_goal = (goal or "").strip()
@@ -313,6 +333,7 @@ def run_plan(
             {
                 "goal": clean_goal,
                 "root": str(root.resolve()),
+                "allow_desktop": allow_desktop,
                 "steps": [],
                 "step_index": 0,
                 "results": [],

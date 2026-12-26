@@ -14,7 +14,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from app import api
-from src import auth, workspaces
+from src import auth, rag
 
 
 class V5AccountsAndWorkspacesTests(unittest.TestCase):
@@ -23,6 +23,8 @@ class V5AccountsAndWorkspacesTests(unittest.TestCase):
         self.db_path = Path(self.tmp.name) / "test_users.sqlite3"
         self.patches = [
             patch.object(auth, "AUTH_DB_PATH", self.db_path),
+            patch.object(rag, "DATA_PATH", Path(self.tmp.name) / "data"),
+            patch.object(rag, "CHROMA_PATH", Path(self.tmp.name) / "chroma"),
         ]
         for p in self.patches:
             p.start()

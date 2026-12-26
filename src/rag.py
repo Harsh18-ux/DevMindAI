@@ -59,7 +59,10 @@ def workspace_scope(workspace_id: int):
     with _store_lock:
         prev_data = DATA_PATH
         prev_col = COLLECTION_NAME
-        DATA_PATH = prev_data / f"ws_{workspace_id}"
+        workspace = prev_data / f"ws_{workspace_id}"
+        if workspace.is_symlink() or workspace.is_junction():
+            raise ValueError("Linked workspace directories are unsupported.")
+        DATA_PATH = workspace
         COLLECTION_NAME = f"{prev_col}_ws_{workspace_id}"
         try:
             yield {"workspace_id": workspace_id, "data_path": DATA_PATH, "collection_name": COLLECTION_NAME}
@@ -177,6 +180,7 @@ def validate_pdf_bytes(filename: str, content: bytes) -> tuple[bool, str]:
     return True, "Valid PDF."
 
 
+@_serialized
 def list_pdf_files() -> list[Path]:
     """Return all PDF files found under the data directory."""
     if not DATA_PATH.exists():
@@ -185,6 +189,8 @@ def list_pdf_files() -> list[Path]:
         p
         for p in DATA_PATH.rglob("*")
         if p.is_file()
+        # The shared API and Streamlit library must never enumerate private workspace PDFs.
+        and not re.fullmatch(r"ws_[0-9]+", p.relative_to(DATA_PATH).parts[0], re.IGNORECASE)
         and p.suffix.lower() == ".pdf"
         and not p.is_symlink()
         and p.resolve().is_relative_to(DATA_PATH.resolve())

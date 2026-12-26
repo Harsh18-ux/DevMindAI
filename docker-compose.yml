@@ -10,6 +10,7 @@ services:
     volumes:
       - devmind-pdfs:/app/data
       - devmind-index:/app/chroma_db
+      - devmind-ui-logs:/app/logs
     restart: unless-stopped
 
   devmind-api:
@@ -23,10 +24,17 @@ services:
     env_file:
       - .env
     volumes:
-      - devmind-pdfs:/app/data
-      - devmind-index:/app/chroma_db
+      - devmind-api-pdfs:/app/data
+      - devmind-api-index:/app/chroma_db
+      - devmind-accounts:/app/data_store
+      - devmind-api-logs:/app/logs
     restart: unless-stopped
 
 volumes:
   devmind-pdfs:
   devmind-index:
+  devmind-ui-logs:
+  devmind-api-pdfs:
+  devmind-api-index:
+  devmind-accounts:
+  devmind-api-logs:

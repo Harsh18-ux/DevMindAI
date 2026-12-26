@@ -44,6 +44,8 @@ def main():
         "data/private.PdF",
         "data/nested/example.pdf",
         "chroma_db/chroma.sqlite3",
+        "data_store/devmind_users.sqlite3",
+        "data/ws_1/example.pdf",
         "logs/desktop_agent.jsonl",
         "credentials.json",
         "service-account.json",
@@ -56,7 +58,7 @@ def main():
     new = set(git("ls-files", "--others", "--exclude-standard", "-z").decode().split("\0"))
     forbidden = re.compile(
         r"(^|/)(?:\.env(?:\..*)?|.*\.env|secrets\.toml|.*\.(?:key|pem|pfx|p12)|"
-        r"(?:credentials|service[_-]account).*\.json)$|^(?:chroma_db|logs|data|\.?venv)/",
+        r"(?:credentials|service[_-]account).*\.json)$|^(?:chroma_db|data_store|logs|data|\.?venv)/",
         re.IGNORECASE,
     )
     # Report only paths. Never echo the detected value to CI output.

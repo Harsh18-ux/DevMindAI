@@ -51,9 +51,11 @@ function renderWorkspaces() {
       del.title = "Delete workspace";
       del.onclick = async (e) => {
         e.stopPropagation();
-        if (!confirm(`Delete workspace "${ws.name}"?`)) return;
-        await api(`/workspaces/${ws.id}`, { method: "DELETE" });
-        await loadWorkspaces();
+        if (!confirm(`Delete workspace "${ws.name}" including all PDFs, indexed excerpts, messages and bookmarks?`)) return;
+        try {
+          await api(`/workspaces/${ws.id}`, { method: "DELETE" });
+          await loadWorkspaces();
+        } catch (err) { alert(err.message); }
       };
       li.appendChild(del);
     }
@@ -82,6 +84,12 @@ function renderMessages() {
       card.appendChild(tag);
     }
     const text = document.createElement("div");
+    if (m.retrieval_error) {
+      const warning = document.createElement("p");
+      warning.textContent = "Search unavailable. " + m.retrieval_error;
+      warning.setAttribute("role", "alert");
+      card.appendChild(warning);
+    }
     text.textContent = m.content;
     card.appendChild(text);
 
@@ -126,8 +134,10 @@ function renderMessages() {
 }
 
 async function loadBookmarks() {
-  if (!state.activeWsId) return;
-  const res = await api(`/workspaces/${state.activeWsId}/bookmarks`);
+  const id = state.activeWsId;
+  if (!id) return;
+  const res = await api(`/workspaces/${id}/bookmarks`);
+  if (id !== state.activeWsId) return;
   const wrap = $("bookmarkList");
   wrap.innerHTML = "";
   if (!res.bookmarks.length) {
@@ -165,17 +175,49 @@ async function loadPrompts() {
 }
 
 async function loadWorkspaceDocs() {
-  if (!state.activeWsId) return;
+  const id = state.activeWsId;
+  if (!id) return;
+  const list = $("wsDocuments");
+  list.replaceChildren();
   try {
-    const stats = await api(`/workspaces/${state.activeWsId}/documents`);
-    $("wsDocStats").textContent = `${stats.pdf_count} pdf · ${stats.chunks} ch`;
-  } catch {
-    $("wsDocStats").textContent = "0 ch";
+    const stats = await api(`/workspaces/${id}/documents`);
+    if (id !== state.activeWsId) return;
+    $("wsDocStats").textContent = `${stats.pdf_count} PDFs · ${stats.unindexed_files.length} pending`;
+    list.replaceChildren();
+    if (stats.error) list.textContent = stats.error;
+    for (const doc of stats.documents) {
+      const row = document.createElement("div");
+      row.className = "mini-item";
+      row.style.overflowWrap = "anywhere";
+      row.textContent = `${doc.filename} · ${doc.status} `;
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn-ghost small-btn";
+      del.textContent = "Delete";
+      del.onclick = async () => {
+        if (state.activeWsId !== id || !confirm(`Delete ${doc.filename} and its indexed excerpts?`)) return;
+        try {
+          await api(`/workspaces/${id}/documents/${encodeURIComponent(doc.filename)}`, {method: "DELETE"});
+          if (id === state.activeWsId) await loadWorkspaceDocs();
+        } catch (err) { alert(err.message); }
+      };
+      row.appendChild(del);
+      list.appendChild(row);
+    }
+  } catch (err) {
+    if (id !== state.activeWsId) return;
+    $("wsDocStats").textContent = "Unavailable";
+    list.textContent = err.message;
   }
 }
 
 async function selectWorkspace(id) {
   state.activeWsId = id;
+  state.messages = [];
+  renderMessages();
+  $("bookmarkList").replaceChildren();
+  $("wsDocuments").replaceChildren();
+  $("wsDocStats").textContent = "Loading…";
   const ws = state.workspaces.find((w) => w.id === id);
   if (ws) {
     $("wsTitle").textContent = ws.name;
@@ -183,6 +225,7 @@ async function selectWorkspace(id) {
   }
   renderWorkspaces();
   const res = await api(`/workspaces/${id}/messages`);
+  if (id !== state.activeWsId) return;
   state.messages = res.messages || [];
   renderMessages();
   await Promise.all([loadBookmarks(), loadWorkspaceDocs()]);
@@ -272,8 +315,8 @@ $("wsPdfInput").onchange = async (e) => {
   form.append("file", file);
   setStatus("Uploading PDF…");
   try {
-    await api(`/workspaces/${state.activeWsId}/upload`, { method: "POST", body: form });
-    setStatus("Uploaded — click Index");
+    const res = await api(`/workspaces/${state.activeWsId}/upload`, { method: "POST", body: form });
+    setStatus(res.status === "duplicate" ? "Duplicate skipped" : "Saved · indexing required");
     await loadWorkspaceDocs();
   } catch (err) {
     setStatus("Upload error");
@@ -281,18 +324,21 @@ $("wsPdfInput").onchange = async (e) => {
   }
   e.target.value = "";
 };
-$("wsIndexBtn").onclick = async () => {
+async function indexWorkspace(reset) {
   if (!state.activeWsId) return;
+  if (reset && !confirm("Re-embed every PDF in this workspace? This uses Gemini quota.")) return;
   setStatus("Indexing…");
   try {
-    const res = await api(`/workspaces/${state.activeWsId}/index`, { method: "POST" });
-    setStatus(res.message || "Indexed");
+    const res = await api(`/workspaces/${state.activeWsId}/index?reset=${reset}`, { method: "POST" });
+    setStatus(res.warning || res.message);
     await loadWorkspaceDocs();
   } catch (err) {
     setStatus("Index error");
     alert(err.message);
   }
-};
+}
+$("wsIndexBtn").onclick = () => indexWorkspace(false);
+$("wsRebuildBtn").onclick = () => indexWorkspace(true);
 $("exportBtn").onclick = () => {
   const blob = new Blob([JSON.stringify(state.messages, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -307,18 +353,26 @@ $("exportBtn").onclick = () => {
 $("chatForm").onsubmit = async (e) => {
   e.preventDefault();
   const query = $("chatInput").value.trim();
-  if (!query || !state.activeWsId) return;
+  const id = state.activeWsId;
+  if (!query || !id || $("sendBtn").disabled) return;
+  $("sendBtn").disabled = true;
+  $("clearChatBtn").disabled = true;
   $("chatInput").value = "";
   state.messages.push({ role: "user", content: query });
   renderMessages();
   setStatus("Thinking…");
   try {
-    const res = await api(`/workspaces/${state.activeWsId}/ask`, { method: "POST", json: { query } });
-    state.messages.push({ role: "assistant", mode: res.mode, content: res.answer, citations: res.citations || [] });
+    const res = await api(`/workspaces/${id}/ask`, { method: "POST", json: { query } });
+    if (id !== state.activeWsId) return;
+    state.messages.push({ role: "assistant", mode: res.mode, content: res.answer, citations: res.citations || [], retrieval_error: res.retrieval_error });
     setStatus(res.mode);
   } catch (err) {
+    if (id !== state.activeWsId) return;
     state.messages.push({ role: "assistant", mode: "Error", content: err.message });
     setStatus("Error");
+  } finally {
+    $("sendBtn").disabled = false;
+    $("clearChatBtn").disabled = false;
   }
   renderMessages();
 };

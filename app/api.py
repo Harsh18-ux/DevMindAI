@@ -24,6 +24,7 @@ from src.config import (
     GEMINI_CHAT_MODEL,
     GEMINI_EMBEDDING_MODEL,
     MAX_UPLOAD_SIZE_BYTES,
+    _read_int_env,
     is_api_key_configured,
     validate_api_key_live,
 )
@@ -45,7 +46,7 @@ _FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 if _FRONTEND_DIR.exists():
     app.mount("/web", StaticFiles(directory=str(_FRONTEND_DIR), html=True), name="web")
 
-RATE_LIMIT_PER_MIN = max(1, int(os.getenv("API_RATE_LIMIT_PER_MIN", "60") or 60))
+RATE_LIMIT_PER_MIN = _read_int_env("API_RATE_LIMIT_PER_MIN", 60)
 _RATE_WINDOW_SEC = 60.0
 _rate_buckets: dict[str, deque[float]] = defaultdict(deque)
 _rate_lock = threading.Lock()
@@ -313,7 +314,7 @@ def api_run_plan(payload: PlanRequest) -> dict[str, Any]:
     """Run read-only planning steps; mutating actions are always queued for approval."""
     from src.planner import run_plan
 
-    res = run_plan(payload.goal)
+    res = run_plan(payload.goal, allow_desktop=False)
     if not res["ok"]:
         raise HTTPException(status_code=400, detail=res["error"])
     return res
@@ -432,9 +433,15 @@ def api_delete_workspace(
     workspace_id: int,
     user: Annotated[dict[str, Any], Depends(_require_user)],
 ) -> dict[str, Any]:
+    from src.rag import workspace_scope
     from src.workspaces import delete_workspace
 
-    res = delete_workspace(user["id"], workspace_id)
+    _verify_workspace_owner(user["id"], workspace_id)
+    with workspace_scope(workspace_id):
+        cleared = clear_vector_db(delete_files=True)
+        if not cleared["ok"]:
+            raise HTTPException(status_code=500, detail=cleared["message"])
+        res = delete_workspace(user["id"], workspace_id)
     if not res["ok"]:
         raise HTTPException(status_code=404, detail=res["error"])
     return res

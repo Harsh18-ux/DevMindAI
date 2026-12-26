@@ -2,7 +2,21 @@
 
 Current release: **`v6.0.0`** — [Live App](https://devmindai-harsh.streamlit.app/) · [GitHub](https://github.com/Harsh18-ux/DevMindAI)
 
-## Status
+## Current audit
+
+### Baseline at 0e18856
+
+The existing 94 tests passed on Windows in an isolated source copy. Python reported unclosed SQLite connections. The package integrity check passed. Review found that the runtime image omitted application modules and that the shared library recursively scanned workspace directories. The checks below describe the prior release and are being reverified.
+
+### Workspace isolation and memory
+
+Eight focused platform tests passed. New cases cover isolation from shared-library clears, owner deletion, recent history ordering, streamed text spacing and retrieval warnings. A web planner request queues or blocks desktop-only actions. The local CLI remains available. Two live queries against the synthetic Orion document returned the correct page 2 citation, including a follow-up rewritten with the project name.
+
+### Live UI and API
+
+The isolated v6 Uvicorn test passed with both configured Gemini models. It checked duplicate detection, incremental reindexing, retrieval, follow-up memory, direct chat, deletion and clear. Edge rendered the current Streamlit app at 390 × 844 and 1440 × 950. The desktop test uploaded and indexed the generated two-page PDF, expanded the source excerpts and checked the page 2 citation and port 9132 in the downloaded Markdown before starting a new chat.
+
+## Previous release status
 
 | Area | Status |
 | :--- | :--- |

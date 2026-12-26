@@ -9,6 +9,7 @@ import re
 import sys
 from datetime import datetime
 from html import escape
+from pathlib import Path
 from typing import Any
 
 import streamlit as st
@@ -41,6 +42,9 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="auto",
 )
+
+SAMPLE_PDF_NAME = "orion_release_notes.pdf"
+SAMPLE_PDF_PATH = Path(__file__).resolve().parent / "assets" / SAMPLE_PDF_NAME
 
 st.markdown(
     """
@@ -274,6 +278,7 @@ with st.sidebar:
         help="Clear this conversation and keep your library",
     ):
         state.messages = []
+        state.feedback = {}
         state.pending_prompt = None
         st.rerun()
     if state.messages:
@@ -365,6 +370,31 @@ with st.sidebar:
             _notice(build_vector_db(reset=False))
         st.rerun()
 
+    if SAMPLE_PDF_PATH.exists():
+        sample_loaded = SAMPLE_PDF_NAME in stats["indexed_files"]
+        if st.button(
+            "Sample PDF loaded" if sample_loaded else "Load sample PDF",
+            key="load_sample_pdf",
+            width="stretch",
+            icon=":material/description:",
+            disabled=sample_loaded,
+            help="Loads the bundled 2-page Project Orion Release Notes PDF so you can test RAG citations right away.",
+        ):
+            saved = save_uploaded_pdf(
+                SAMPLE_PDF_NAME,
+                SAMPLE_PDF_PATH.read_bytes(),
+                allow_overwrite=False,
+            )
+            _notice(saved)
+            if saved["ok"] and key_configured:
+                with st.spinner("Indexing Project Orion sample PDF…"):
+                    _notice(build_vector_db(reset=False))
+            elif saved["ok"]:
+                state.notices.append(
+                    ("info", "Sample PDF saved. Set GOOGLE_API_KEY and click Index documents to search it.")
+                )
+            st.rerun()
+
     if stats["documents"]:
         with st.expander(f"Manage PDFs ({stats['pdf_count']})", expanded=True):
             for document in stats["documents"]:
@@ -421,16 +451,25 @@ if not state.messages:
         f"<h1>What are you working on?</h1><p>{intro}</p></div>",
         unsafe_allow_html=True,
     )
-    suggestions = [
-        ("Summarize my PDFs with page citations", "description")
-        if ready
-        else ("Explain how vector search works", "search"),
-        ("Compare RAG and fine-tuning", "compare_arrows"),
-        ("List the key steps in my documents", "checklist")
-        if ready
-        else ("Design a scalable REST API", "account_tree"),
-        ("Show a Python debugging example", "bug_report"),
-    ]
+    sample_ready = SAMPLE_PDF_NAME in stats["indexed_files"]
+    if sample_ready:
+        suggestions = [
+            ("Which port does Project Orion use in production?", "dns"),
+            ("Who owns the Project Orion release and what is the rollback command?", "verified_user"),
+            ("Summarize my PDFs with page citations", "description"),
+            ("Compare RAG and fine-tuning", "compare_arrows"),
+        ]
+    else:
+        suggestions = [
+            ("Summarize my PDFs with page citations", "description")
+            if ready
+            else ("Explain how vector search works", "search"),
+            ("Compare RAG and fine-tuning", "compare_arrows"),
+            ("List the key steps in my documents", "checklist")
+            if ready
+            else ("Design a scalable REST API", "account_tree"),
+            ("Show a Python debugging example", "bug_report"),
+        ]
     with st.container(key="starters"):
         columns = st.columns(2)
         for i, (question, icon) in enumerate(suggestions):
@@ -471,7 +510,7 @@ for msg_idx, msg in enumerate(state.messages):
             _render_sources(msg["sources"], msg["standalone_query"], msg["original_query"])
             if not msg.get("error"):
                 _render_read_aloud(msg["content"])
-                ac1, ac2, ac3, _ = st.columns([1, 1, 1, 6])
+                ac1, ac2, ac3, _ = st.columns([2, 1, 1, 5])
                 if ac1.button("Save", key=f"bm_{msg_idx}", icon=":material/bookmark_add:", help="Save answer"):
                     updated, added = add_bookmark(
                         state.bookmarks,
@@ -484,12 +523,16 @@ for msg_idx, msg in enumerate(state.messages):
                     st.rerun()
                 if ac2.button("👍", key=f"up_{msg_idx}", help="Helpful response"):
                     state.feedback[msg_idx] = "up"
-                    record_feedback("up", mode=msg.get("mode") or "Assistant")
-                    st.toast("Thanks for the feedback!")
+                    if record_feedback("up", mode=msg.get("mode") or "Assistant"):
+                        st.toast("Thanks for the feedback!")
+                    else:
+                        st.warning("Feedback could not be saved.")
                 if ac3.button("👎", key=f"dn_{msg_idx}", help="Needs improvement"):
                     state.feedback[msg_idx] = "down"
-                    record_feedback("down", mode=msg.get("mode") or "Assistant")
-                    st.toast("Feedback logged.")
+                    if record_feedback("down", mode=msg.get("mode") or "Assistant"):
+                        st.toast("Feedback logged.")
+                    else:
+                        st.warning("Feedback could not be saved.")
 
 if state.voice_error:
     st.warning(state.voice_error)

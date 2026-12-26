@@ -52,7 +52,7 @@ class AgentState(TypedDict, total=False):
     answer: str
 
 
-def _extract_text(content: Any) -> str:
+def _extract_text(content: Any, *, strip: bool = True) -> str:
     """Normalize LangChain message content (string or list of blocks) to plain text."""
     if isinstance(content, str):
         return content
@@ -65,7 +65,7 @@ def _extract_text(content: Any) -> str:
                 isinstance(item, dict) and isinstance(item.get("text"), str) and not item.get("thought")
             ):
                 parts.append(str(item["text"]))
-        return "\n".join(parts).strip()
+        return "\n".join(parts).strip() if strip else "".join(parts)
     return ""
 
 
@@ -265,9 +265,8 @@ def _check_references(answer: str, sources: list) -> tuple[str, list]:
     return answer, [c for label, c in allowed.items() if label in cited]
 
 
-def generate_node(state: AgentState) -> dict[str, Any]:
-    """Generate the final response using optional RAG context and conversation memory."""
-    llm = get_llm()
+def _generation_messages(state: AgentState) -> list[BaseMessage]:
+    """Apply the same grounding, search warnings and memory to both delivery modes."""
     context_text = "\n\n---\n\n".join(state.get("context", []))
     retrieval_error = state.get("retrieval_error")
 
@@ -304,8 +303,11 @@ def generate_node(state: AgentState) -> dict[str, Any]:
         user_content = state["query"]
 
     messages.append(HumanMessage(content=user_content))
+    return messages
 
-    response = llm.invoke(messages)
+
+def generate_node(state: AgentState) -> dict[str, Any]:
+    response = get_llm().invoke(_generation_messages(state))
     answer, citations = _check_references(_extract_text(response.content), state.get("sources", []))
     return {"answer": answer, "citations": citations}
 
@@ -545,30 +547,19 @@ def stream_devmind(
 
         yield {"event": "status", "message": f"Generating ({mode})…"}
         llm = get_llm()
-        context_text = "\n\n---\n\n".join(context)
-        system_prompt = (
-            "You are DevMind AI, a sharp software engineering and AI assistant.\n"
-            "When document context is provided, ground your answer in it and cite sources inline "
-            "using exact filename and page number in brackets, e.g., [guide.pdf, p.2]. "
-            "Do not invent document citations or page numbers."
+        messages = _generation_messages(
+            {
+                "query": clean_query,
+                "context": context,
+                "chat_history": history,
+                "retrieval_error": retrieval_error,
+            }
         )
-        messages: list[BaseMessage] = [SystemMessage(content=system_prompt)]
-        for turn in history:
-            messages.append(
-                HumanMessage(content=turn["content"])
-                if turn["role"] == "user"
-                else AIMessage(content=turn["content"])
-            )
-        user_content = (
-            f"Retrieved Context:\n{context_text}\n\nUser Question: {clean_query}"
-            if context_text
-            else clean_query
-        )
-        messages.append(HumanMessage(content=user_content))
 
         chunks: list[str] = []
         for delta in llm.stream(messages):
-            piece = _extract_text(delta.content)
+            # Removing boundary spaces from each Gemini block joins adjacent words.
+            piece = _extract_text(delta.content, strip=False)
             if piece:
                 chunks.append(piece)
                 yield {"event": "token", "text": piece}

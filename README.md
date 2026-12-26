@@ -5,9 +5,10 @@
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Live Demo](https://img.shields.io/badge/demo-Streamlit%20Cloud-ff4b4b)](https://devmindai-harsh.streamlit.app/)
 
-Ask software engineering questions, search a PDF library with **hybrid dense + lexical (RRF) retrieval**, and inspect the verified pages behind every answer. **DevMind AI** includes:
+Ask software engineering questions, search PDFs with vector and keyword ranking, and inspect the pages behind document answers. DevMind AI combines the two rankings using reciprocal rank fusion (RRF).
+
 - **Live Cloud UI** ([https://devmindai-harsh.streamlit.app/](https://devmindai-harsh.streamlit.app/)) with native **voice input**, **Listen/Stop read-aloud**, prompt templates, chat search, bookmarks, response feedback, and **Markdown / JSON / printable HTML** exports.
-- **Multi-User Web SPA** (`http://127.0.0.1:8000/web` via `.\run_web_app.ps1`) with SQLite **user accounts**, **per-workspace isolated PDFs & ChromaDB indexes**, and **SSE token streaming** (`POST /ask/stream`).
+- **Workspace web app** at [localhost](http://127.0.0.1:8000/web/) via `.\run_web_app.ps1` with SQLite accounts, persistent history, bookmarks and isolated PDF collections. The API also offers server-sent events at `POST /ask/stream`.
 - **Windows Local Desktop Agent** (`.\run_desktop_agent.ps1`) with sandboxed file read/search, Gemini Vision `/screen`, diff-preview `/write` + `/undo`, blocklist-protected `/run`, multi-step LangGraph `/plan`, reusable `/playbooks`, and optional PyAutoGUI `/gui`.
 
 ![DevMind AI Live UI](docs/assets/devmind_live_ui.png)
@@ -79,7 +80,9 @@ flowchart TD
 | [src/config.py](src/config.py) | Key lookup, model catalog validation, redaction and error classification |
 | [src/rag.py](src/rag.py) | PDF storage, extraction, vector staging, retrieval, status and deletion |
 | [src/agent.py](src/agent.py) | Conversation window, routing, query rewriting, generation and reference checks |
-| [app/ui.py](app/ui.py) · [app/api.py](app/api.py) | Session UI and stateless HTTP interface |
+| [app/ui.py](app/ui.py) · [app/api.py](app/api.py) | Streamlit session UI, shared library endpoints and authenticated workspace API |
+| [src/auth.py](src/auth.py) · [src/workspaces.py](src/workspaces.py) | SQLite accounts, bearer sessions, workspace history and bookmarks |
+| [frontend](frontend) | Account-based browser interface served by FastAPI |
 | [tests](tests) · [progress log](PROJECT_PROGRESS.md) | Regression tests, live verification and limitations |
 
 ### What the index guarantees
@@ -101,6 +104,8 @@ flowchart TD
 | `CHAT_HISTORY_MAX_MESSAGES` | 12 | Six complete user and assistant pairs by default |
 | `RAG_TOP_K` | 4 | Maximum retrieved excerpts |
 | `MAX_UPLOAD_SIZE_MB` | 50 | Per-PDF limit. Streamlit also enforces `maxUploadSize` in its config |
+| `API_RATE_LIMIT_PER_MIN` | 60 | Requests per client IP, per API process, excluding health probes |
+| `DEVMIND_DB_PATH` | `data_store/devmind_users.sqlite3` | Process environment override for the account database |
 
 Process environment variables take precedence over `.env`. Streamlit secrets are also supported. Local key edits apply on the next request. Restart for other setting changes. Check [Google's model lifecycle](https://ai.google.dev/gemini-api/docs/deprecations) when selecting alternatives.
 
@@ -127,7 +132,7 @@ curl -H 'Content-Type: application/json' -d '{"query":"Summarize guide.pdf"}' ht
 | DELETE | `/documents/{filename}` | Removes the named PDF and its vectors |
 | DELETE | `/index` | Clears the configured collection. Add `?delete_files=true` only to remove all library PDFs as well |
 
-The API keeps conversations separate by accepting client-supplied `chat_history`. For a follow-up, send prior messages in chronological order. Start over by omitting history.
+The shared `/ask` and `/ask/stream` routes accept client-supplied `chat_history`. For a follow-up, send prior messages in chronological order. Start over by omitting history. Streaming clients should render the final `done` event as authoritative because it contains the checked references and any retrieval warning.
 
 ```json
 {
@@ -138,6 +143,12 @@ The API keeps conversations separate by accepting client-supplied `chat_history`
   ]
 }
 ```
+
+### Account workspaces
+
+Open [the web client](http://127.0.0.1:8000/web/) while the API is running. Register or sign in, select a workspace, then upload and index a PDF. Each workspace has a separate file directory, vector collection, history and bookmarks. The web client uses the workspace request endpoint. For custom clients, use `POST /auth/register` or `POST /auth/login` and send the returned token in an `Authorization: Bearer <token>` header.
+
+The authenticated routes under `/workspaces/{id}` include `/upload`, `/documents`, `/index`, `/ask`, `/messages` and `/bookmarks`. The server supplies recent chat history. Clear a conversation with `DELETE /workspaces/{id}/messages`. Deleting the workspace itself removes its PDFs, vectors and account records for that workspace. Reserve `data/ws_<id>/` for workspace files.
 
 ## Verification and release
 
@@ -158,28 +169,26 @@ For live verification, run `python tests/live_smoke.py`. It generates its own PD
 ```bash
 docker build -t devmind-ai .
 docker run --rm -p 127.0.0.1:8501:8501 --env-file .env -v devmind-pdfs:/app/data -v devmind-index:/app/chroma_db devmind-ai
-# Stop the UI before using these same volumes for the API.
-docker run --rm -p 127.0.0.1:8000:8000 --env-file .env -v devmind-pdfs:/app/data -v devmind-index:/app/chroma_db devmind-ai uvicorn app.api:app --host 0.0.0.0 --port 8000
+docker run --rm -p 127.0.0.1:8000:8000 --env-file .env -v devmind-api-pdfs:/app/data -v devmind-api-index:/app/chroma_db -v devmind-accounts:/app/data_store -v devmind-api-logs:/app/logs devmind-ai uvicorn app.api:app --host 0.0.0.0 --port 8000
 ```
 
 The image runs as UID 10001. Ensure bind mounts are writable by that user. The health check tests service availability independently of Gemini credentials. For model readiness inspect the API health payload or use the UI connection check.
 
+Compose runs Streamlit with `docker compose up --build -d`. Use `docker compose --profile api up --build -d` for both interfaces. They use separate volumes. When upgrading from the previous shared-volume Compose file, stop both services and back up PDFs, indexes and account data together. Existing API data does not automatically move to the new volumes. Restore matching account and workspace data before accepting traffic.
+
 ### Deployment boundaries
 
-- This is a **shared, single-workspace app**. Everyone who can reach it can use the configured key's quota, query documents and change the library. Keep access private or put authentication, request limits and TLS in front of it. Use only documents you may send to Gemini. Chat prompts, recent history and relevant excerpts also go to the provider.
+- **Streamlit and the top-level document endpoints share a library within each installation.** Anyone with access can change that library and use Gemini quota. Account sign-in protects the workspace routes only. Keep access private or protect the entire deployment with authentication, request limits and TLS. Upload only material you may send to Gemini. The provider receives extracted text, prompts, recent history and relevant excerpts.
+- The API planner cannot read local files or capture the server desktop. Use the local CLI for those actions. Playbook storage and unscoped API routes are shared across the installation.
 - Run one application process per local store. [Chroma's system constraints](https://cookbook.chromadb.dev/core/system_constraints/) cover concurrent writers. Use separate stores for parallel demos.
 - For a private Streamlit Community Cloud demo, select `app/ui.py`, choose Python 3.13 and add `GOOGLE_API_KEY` via [Streamlit secrets](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/secrets-management). Treat local cloud storage as temporary. Use persistent volumes for a durable library.
 - Keep credentials server-side and follow [Google's API key guidance](https://ai.google.dev/gemini-api/docs/api-key). Uploads, local indexes, secrets, logs and evaluation output are excluded from Git.
 
 ### Optional local tools
 
-The Windows-only desktop workflow starts with `.\run_desktop_agent.ps1` and supports:
-- **Phase 1 (Read & See):** `/files`, `/read <path>`, `/search <text>`, `/screen <question>` (screenshots go to Gemini — close sensitive windows first).
-- **Phase 2 (Human-in-the-Loop):** `/write <path>` (unified diff preview + backup/undo + `Y/n` approval), `/backups`, `/undo`, `/run <command>` (destructive-command blocklist + `Y/n` approval), and optional `/gui` (`pip install pyautogui` locally only if GUI clicks are wanted).
-- **Phase 3 (Planner & Playbooks):** `/plan <goal>` (multi-step LangGraph loop; mutating steps queued for manual approval) and `/playbooks` (reusable task templates).
-- **Phase 4 (Voice, Benchmark & Dashboard):** The web app includes a native microphone button inside `st.chat_input` beside the send arrow. Run `python -m evals.eval_suite` (or `--live`) for automated tests, security checks, and the 28-case regression benchmark, or launch the local telemetry dashboard with `.\run_eval_dashboard.ps1` (`http://localhost:8502`). All local desktop/eval tools stay separate from the container image.
-- **Phase 5 (API v3.1 & Compose):** FastAPI now exposes `POST /transcribe`, `GET/POST/DELETE /playbooks`, and read-only `POST /plan`. Run `docker compose up -d` for the UI or `docker compose --profile api up -d` to include the API (`docker-compose.yml`). Use `/run-playbook <name>` in the desktop agent CLI.
-- **Phase 6 (Read Aloud, RAG Eval & Packaging):** Assistant replies include a zero-dependency **Listen / Stop** Web Speech API control. Run `python -m evals.rag_eval` to verify `Hit@2`, `CitationPrecision`, and `ZeroHallucination` (32-case benchmark total). Optional standalone desktop `.exe` packaging is scripted in `scripts/build_desktop_exe.ps1` (requires `pip install pyinstaller`).
+Start the Windows desktop CLI with `.\run_desktop_agent.ps1`. Use `/files`, `/read` and `/search` for project inspection. Review previews before approving `/write`, `/undo`, `/run` or optional `/gui` actions. The CLI supports `/backups`, `/plan`, `/playbooks` and `/run-playbook`. The `/screen` command sends a screenshot to Gemini. Close sensitive windows first.
+
+Run `python -m evals.eval_suite` for the offline report and `python -m evals.rag_eval` for the controlled retrieval benchmark. The optional `--live` evaluation also captures the local screen. The dashboard runs via `.\run_eval_dashboard.ps1` at [localhost](http://localhost:8502/). Optional GUI actions require PyAutoGUI, and `scripts/build_desktop_exe.ps1` uses PyInstaller.
 
 ## Troubleshooting
 
