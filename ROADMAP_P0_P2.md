@@ -9,7 +9,10 @@ Incremental engineering roadmap for **DevMind AI** (`Harsh18-ux/DevMindAI`). Eac
   - Added 1-click **Load sample PDF** button in `app/ui.py` sidebar (auto-indexes when `GOOGLE_API_KEY` is configured; saves safely with instructions when unset).
   - Added 2 sample-specific welcome starter questions when `orion_release_notes.pdf` is indexed.
   - Added `tests/test_sample_pdf.py`.
-- [ ] **2. [P0] Per-session rate limit & optional BYO Gemini API key** on `app/ui.py`.
+- [x] **2. [P0] Per-session rate limit & optional BYO Gemini API key** on `app/ui.py`.
+  - Added context-local `api_key_override()` and `UI_SESSION_REQUEST_LIMIT` (default `20`) in `src/config.py` so BYO keys never mutate `os.environ` or leak across users.
+  - Added sidebar password input (**Use my own Gemini API key (optional)**), hosted quota meter, and quota gating across chat, voice transcription, indexing, sample PDF indexing, and full rebuild in `app/ui.py`.
+  - Added `tests/test_session_quota.py`.
 - [ ] **3. [P0] Session-scoped upload isolation / privacy badge** on `app/ui.py`.
 - [ ] **4. [P0] Align README (Live on Cloud vs Local Only)** & draft next release notes.
 - [ ] **5. [P1] Wire `frontend/app.js` to `POST /ask/stream` (SSE token streaming).**

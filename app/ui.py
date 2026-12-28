@@ -24,8 +24,11 @@ from src.telemetry import record_feedback
 from src.config import (
     GEMINI_CHAT_MODEL,
     GEMINI_EMBEDDING_MODEL,
+    UI_SESSION_REQUEST_LIMIT,
+    api_key_override,
     get_google_api_key,
     is_api_key_configured,
+    validate_api_key_format,
     validate_api_key_live,
 )
 from src.rag import (
@@ -89,7 +92,48 @@ state.setdefault("voice_error", None)
 state.setdefault("notices", [])
 state.setdefault("pending_prompt", None)
 state.setdefault("live_key_check", None)
-key_id = hashlib.sha256(get_google_api_key().encode()).hexdigest()
+state.setdefault("byo_api_key", "")
+state.setdefault("byo_api_key_error", None)
+state.setdefault("session_requests_used", 0)
+
+
+def _sync_byo_key() -> None:
+    raw = (state.get("byo_api_key_input") or "").strip()
+    if not raw:
+        state.byo_api_key = ""
+        state.byo_api_key_error = None
+        return
+    ok, msg = validate_api_key_format(raw)
+    if ok:
+        state.byo_api_key = raw
+        state.byo_api_key_error = None
+    else:
+        state.byo_api_key = ""
+        state.byo_api_key_error = msg.replace("GOOGLE_API_KEY", "Your API key").replace(
+            " Open .env in the project root and paste your real Gemini API key.", ""
+        )
+
+
+def _using_byo_key() -> bool:
+    return bool((state.get("byo_api_key") or "").strip())
+
+
+def _quota_remaining() -> int:
+    return max(0, UI_SESSION_REQUEST_LIMIT - int(state.get("session_requests_used", 0)))
+
+
+def _can_spend_quota() -> bool:
+    return _using_byo_key() or _quota_remaining() > 0
+
+
+def _consume_hosted_quota() -> None:
+    if not _using_byo_key():
+        state.session_requests_used = int(state.get("session_requests_used", 0)) + 1
+
+
+_sync_byo_key()
+with api_key_override(state.byo_api_key):
+    key_id = hashlib.sha256(get_google_api_key().encode()).hexdigest()
 if state.get("key_id") != key_id:
     state.key_id = key_id
     state.live_key_check = None
@@ -206,8 +250,18 @@ def _export_chat_markdown(messages: list[dict[str, Any]]) -> str:
 
 
 def _run_chat_turn(prompt: str) -> None:
+    if not _can_spend_quota():
+        state.notices.append(
+            (
+                "warning",
+                f"Session demo limit reached ({UI_SESSION_REQUEST_LIMIT} requests). "
+                "Add your own Gemini API key in Gemini connection to keep chatting.",
+            )
+        )
+        st.rerun()
     history = [{k: m.get(k, "") for k in ("role", "content", "mode")} for m in state.messages]
-    with st.spinner("Checking context and drafting a response…"):
+    _consume_hosted_quota()
+    with st.spinner("Checking context and drafting a response…"), api_key_override(state.byo_api_key):
         result = ask_devmind(prompt, chat_history=history)
     state.messages.extend(
         [
@@ -262,7 +316,10 @@ def _manage_document(doc: dict) -> None:
 
 
 stats = get_kb_stats()
-key_configured = is_api_key_configured()
+with api_key_override(state.byo_api_key):
+    key_configured = is_api_key_configured()
+quota_blocked = key_configured and not _can_spend_quota()
+chat_disabled = (not key_configured) or quota_blocked
 pending = len(stats["unindexed_files"])
 ready = len(stats["indexed_files"])
 with st.sidebar:
@@ -309,7 +366,7 @@ with st.sidebar:
                 tpl["title"],
                 key=f"tpl_{tpl['id']}",
                 width="stretch",
-                disabled=not key_configured,
+                disabled=chat_disabled,
                 help=tpl["category"],
             ):
                 state.pending_prompt = tpl["prompt"].strip()
@@ -364,9 +421,10 @@ with st.sidebar:
         type="primary",
         width="stretch",
         icon=":material/library_add:",
-        disabled=not stats["pdf_count"] or not key_configured,
+        disabled=not stats["pdf_count"] or chat_disabled,
     ):
-        with st.spinner("Indexing changed PDFs…"):
+        _consume_hosted_quota()
+        with st.spinner("Indexing changed PDFs…"), api_key_override(state.byo_api_key):
             _notice(build_vector_db(reset=False))
         st.rerun()
 
@@ -386,9 +444,14 @@ with st.sidebar:
                 allow_overwrite=False,
             )
             _notice(saved)
-            if saved["ok"] and key_configured:
-                with st.spinner("Indexing Project Orion sample PDF…"):
+            if saved["ok"] and key_configured and _can_spend_quota():
+                _consume_hosted_quota()
+                with st.spinner("Indexing Project Orion sample PDF…"), api_key_override(state.byo_api_key):
                     _notice(build_vector_db(reset=False))
+            elif saved["ok"] and quota_blocked:
+                state.notices.append(
+                    ("warning", "Sample PDF saved, but the session demo quota is reached. Add your own key to index it.")
+                )
             elif saved["ok"]:
                 state.notices.append(
                     ("info", "Sample PDF saved. Set GOOGLE_API_KEY and click Index documents to search it.")
@@ -406,9 +469,10 @@ with st.sidebar:
             "Full rebuild",
             key="rebuild",
             width="stretch",
-            disabled=not stats["pdf_count"] or not key_configured,
+            disabled=not stats["pdf_count"] or chat_disabled,
         ):
-            with st.spinner("Rebuilding the library…"):
+            _consume_hosted_quota()
+            with st.spinner("Rebuilding the library…"), api_key_override(state.byo_api_key):
                 _notice(build_vector_db(reset=True))
             st.rerun()
         delete_files = st.checkbox("Also delete all PDFs", key="delete_pdfs")
@@ -422,11 +486,29 @@ with st.sidebar:
                 _notice(clear_vector_db(delete_files=delete_files))
                 st.rerun()
 
-    with st.expander("Gemini connection", icon=":material/cloud:", expanded=not key_configured):
+    with st.expander(
+        "Gemini connection", icon=":material/cloud:", expanded=not key_configured or quota_blocked
+    ):
         st.caption(f"Chat · {GEMINI_CHAT_MODEL}")
         st.caption(f"Search · {GEMINI_EMBEDDING_MODEL}")
+        st.text_input(
+            "Use my own Gemini API key (optional)",
+            type="password",
+            key="byo_api_key_input",
+            on_change=_sync_byo_key,
+            placeholder="Paste key (kept in this session only)",
+            help="Overrides the hosted key for your browser session only. Never written to disk or shared.",
+        )
+        if state.byo_api_key_error:
+            st.warning(state.byo_api_key_error)
+        elif _using_byo_key():
+            st.caption("Using your session API key (hosted quota bypassed).")
+        else:
+            st.caption(
+                f"Hosted quota: {int(state.session_requests_used)} / {UI_SESSION_REQUEST_LIMIT} requests used this session."
+            )
         if st.button("Verify key and models", width="stretch", key="verify"):
-            with st.spinner("Checking the model catalog…"):
+            with st.spinner("Checking the model catalog…"), api_key_override(state.byo_api_key):
                 state.live_key_check = validate_api_key_live()
         if state.live_key_check:
             check = state.live_key_check
@@ -440,6 +522,11 @@ with st.sidebar:
 
 if not key_configured:
     st.warning("Set GOOGLE_API_KEY in .env or Streamlit secrets to enable chat and indexing.")
+elif quota_blocked:
+    st.warning(
+        f"Session demo limit reached ({UI_SESSION_REQUEST_LIMIT} requests). "
+        "Enter your own Gemini API key in Gemini connection to continue."
+    )
 if not state.messages:
     intro = (
         "Ask about your indexed PDFs and inspect the cited pages, or start with a software engineering question."
@@ -478,7 +565,7 @@ if not state.messages:
                 icon=f":material/{icon}:",
                 width="stretch",
                 key=f"starter_{i}",
-                disabled=not key_configured,
+                disabled=chat_disabled,
             ):
                 state.pending_prompt = question
 
@@ -543,7 +630,7 @@ typed = st.chat_input(
     max_chars=8000,
     accept_audio=True,
     audio_sample_rate=16000,
-    disabled=not key_configured,
+    disabled=chat_disabled,
 )
 prompt = state.pending_prompt
 if typed is not None:
@@ -555,9 +642,16 @@ if typed is not None:
         audio_file = getattr(typed, "audio", None)
 
     if audio_file is not None:
+        if not _can_spend_quota():
+            state.voice_error = (
+                f"Session demo limit reached ({UI_SESSION_REQUEST_LIMIT} requests). "
+                "Add your own Gemini API key to use voice input."
+            )
+            st.rerun()
         audio_bytes = audio_file.getvalue()
         mime_type = getattr(audio_file, "type", None) or "audio/wav"
-        with st.spinner("Transcribing your voice…"):
+        _consume_hosted_quota()
+        with st.spinner("Transcribing your voice…"), api_key_override(state.byo_api_key):
             tx = transcribe_audio_bytes(audio_bytes, mime_type=mime_type)
         if tx["ok"]:
             prompt = f"{typed_text}\n\n{tx['text']}".strip() if typed_text else tx["text"]

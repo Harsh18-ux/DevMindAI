@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextvars
 import os
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +58,25 @@ CHAT_HISTORY_MAX_MESSAGES = _read_int_env("CHAT_HISTORY_MAX_MESSAGES", 12, minim
 DEFAULT_RETRIEVAL_K = _read_int_env("RAG_TOP_K", 4, minimum=1)
 MAX_UPLOAD_SIZE_MB = _read_int_env("MAX_UPLOAD_SIZE_MB", 50, minimum=1)
 MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
+UI_SESSION_REQUEST_LIMIT = _read_int_env("UI_SESSION_REQUEST_LIMIT", 20, minimum=1)
+
+_api_key_override: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "devmind_api_key_override", default=""
+)
+
+
+@contextmanager
+def api_key_override(key: str) -> Iterator[None]:
+    """Temporarily override GOOGLE_API_KEY in the current execution context only."""
+    cleaned = (key or "").strip()
+    if not cleaned:
+        yield
+        return
+    token = _api_key_override.set(cleaned)
+    try:
+        yield
+    finally:
+        _api_key_override.reset(token)
 
 _PLACEHOLDER_KEYS = {
     "",
@@ -90,7 +112,10 @@ def _read_streamlit_secret(name: str) -> str:
 
 
 def get_google_api_key() -> str:
-    """Return GOOGLE_API_KEY from env/.env (with live reload) or Streamlit secrets."""
+    """Return GOOGLE_API_KEY from context override, env/.env, or Streamlit secrets."""
+    override = _api_key_override.get().strip()
+    if override:
+        return override
     if "GOOGLE_API_KEY" in os.environ:
         return os.environ["GOOGLE_API_KEY"].strip()
     local_key = _dotenv().get("GOOGLE_API_KEY")
