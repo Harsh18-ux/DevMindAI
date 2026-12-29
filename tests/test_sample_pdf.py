@@ -72,7 +72,9 @@ class SamplePdfTests(unittest.TestCase):
         load_btn.click()
         at.run()
         self.assertEqual(len(at.exception), 0, f"Streamlit raised: {at.exception}")
-        self.assertTrue((self.data_dir / "orion_release_notes.pdf").exists())
+        sid = at.session_state["ui_session_id"]
+        self.assertTrue((self.data_dir / f"s_{sid}" / "orion_release_notes.pdf").exists())
+        self.assertFalse((self.data_dir / "orion_release_notes.pdf").exists())
 
     def test_load_sample_pdf_indexes_and_shows_starter_questions(self) -> None:
         with patch.dict(os.environ, {"GOOGLE_API_KEY": "TEST_DUMMY_KEY_1234567890_ABCDEF"}):
@@ -85,14 +87,18 @@ class SamplePdfTests(unittest.TestCase):
             at.run()
             self.assertEqual(len(at.exception), 0, f"Streamlit raised: {at.exception}")
 
-            stats = rag.get_kb_stats()
+            sid = at.session_state["ui_session_id"]
+            with rag.session_scope(sid):
+                stats = rag.get_kb_stats()
             self.assertIn("orion_release_notes.pdf", stats["indexed_files"])
+            # Auto-index should emit only the final indexing success alert (no stale "Saved..." prompt).
+            success_msgs = [s.value for s in at.sidebar.success]
+            self.assertEqual(len(success_msgs), 1)
+            self.assertIn("Indexed", success_msgs[0])
 
             labels = [b.label for b in at.button]
             self.assertIn("Which port does Project Orion use in production?", labels)
-            self.assertIn(
-                "Who owns the Project Orion release and what is the rollback command?", labels
-            )
+            self.assertIn("Who owns Orion's release and rollback?", labels)
             reloaded_btn = next(b for b in at.sidebar.button if b.key == "load_sample_pdf")
             self.assertTrue(reloaded_btn.disabled)
             self.assertEqual(reloaded_btn.label, "Sample PDF loaded")

@@ -71,6 +71,31 @@ def workspace_scope(workspace_id: int):
             COLLECTION_NAME = prev_col
 
 
+_SESSION_ID_RE = re.compile(r"^[a-f0-9]{12,32}$")
+
+
+@contextmanager
+def session_scope(session_id: str):
+    """Temporarily isolate DATA_PATH and COLLECTION_NAME to a single browser session."""
+    cleaned = (session_id or "").strip().lower()
+    if not _SESSION_ID_RE.fullmatch(cleaned):
+        raise ValueError("session_id must be 12-32 lowercase hex characters.")
+    global DATA_PATH, COLLECTION_NAME
+    with _store_lock:
+        prev_data = DATA_PATH
+        prev_col = COLLECTION_NAME
+        session_dir = prev_data / f"s_{cleaned}"
+        if session_dir.is_symlink() or session_dir.is_junction():
+            raise ValueError("Linked session directories are unsupported.")
+        DATA_PATH = session_dir
+        COLLECTION_NAME = f"{prev_col}_s_{cleaned}"
+        try:
+            yield {"session_id": cleaned, "data_path": DATA_PATH, "collection_name": COLLECTION_NAME}
+        finally:
+            DATA_PATH = prev_data
+            COLLECTION_NAME = prev_col
+
+
 _LEX_TOKEN_RE = re.compile(r"[a-z0-9_]{2,}")
 
 
@@ -189,8 +214,9 @@ def list_pdf_files() -> list[Path]:
         p
         for p in DATA_PATH.rglob("*")
         if p.is_file()
-        # The shared API and Streamlit library must never enumerate private workspace PDFs.
+        # The shared API and Streamlit root library must never enumerate private workspace/session PDFs.
         and not re.fullmatch(r"ws_[0-9]+", p.relative_to(DATA_PATH).parts[0], re.IGNORECASE)
+        and not re.fullmatch(r"s_[a-f0-9]{12,32}", p.relative_to(DATA_PATH).parts[0], re.IGNORECASE)
         and p.suffix.lower() == ".pdf"
         and not p.is_symlink()
         and p.resolve().is_relative_to(DATA_PATH.resolve())

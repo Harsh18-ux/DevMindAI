@@ -134,19 +134,27 @@ class StreamlitInteractionTests(IsolatedLibrary):
         self.assertFalse(self.ui.chat_message)
 
     def test_upload_index_delete_and_reupload(self):
+        sid = self.ui.session_state["ui_session_id"]
         file = ("notes.pdf", _make_minimal_pdf("Testing the Streamlit library."), "application/pdf")
         self.ui.file_uploader[0].set_value(file).run()
-        self.assertEqual(rag.get_kb_stats()["unindexed_files"], ["notes.pdf"])
+        with rag.session_scope(sid):
+            self.assertEqual(rag.get_kb_stats()["unindexed_files"], ["notes.pdf"])
         self.ui.button(key="index").click().run()
-        self.assertEqual(rag.get_kb_stats()["chunks"], 1)
-        self.ui.button(key="delete_notes.pdf").click().run()
+        with rag.session_scope(sid):
+            self.assertEqual(rag.get_kb_stats()["chunks"], 1)
+        # Root library stays isolated from session uploads.
         self.assertEqual(rag.get_kb_stats()["pdf_count"], 0)
+        self.ui.button(key="delete_notes.pdf").click().run()
+        with rag.session_scope(sid):
+            self.assertEqual(rag.get_kb_stats()["pdf_count"], 0)
         self.ui.file_uploader[0].set_value(file).run()
         self.ui.button(key="rebuild").click().run()
-        self.assertTrue(rag.get_kb_stats()["indexed"])
+        with rag.session_scope(sid):
+            self.assertTrue(rag.get_kb_stats()["indexed"])
         self.ui.button(key="clear").click().run()
         self.assertFalse(self.ui.exception)
-        self.assertEqual(rag.get_kb_stats()["unindexed_files"], ["notes.pdf"])
+        with rag.session_scope(sid):
+            self.assertEqual(rag.get_kb_stats()["unindexed_files"], ["notes.pdf"])
 
     def test_live_badge_expires_on_key_change(self):
         with patch(

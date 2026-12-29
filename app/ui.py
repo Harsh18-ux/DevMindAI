@@ -11,6 +11,7 @@ from datetime import datetime
 from html import escape
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import streamlit as st
 
@@ -37,6 +38,7 @@ from src.rag import (
     delete_document,
     get_kb_stats,
     save_uploaded_pdf,
+    session_scope,
 )
 
 st.set_page_config(
@@ -95,6 +97,7 @@ state.setdefault("live_key_check", None)
 state.setdefault("byo_api_key", "")
 state.setdefault("byo_api_key_error", None)
 state.setdefault("session_requests_used", 0)
+state.setdefault("ui_session_id", uuid4().hex[:16])
 
 
 def _sync_byo_key() -> None:
@@ -261,7 +264,11 @@ def _run_chat_turn(prompt: str) -> None:
         st.rerun()
     history = [{k: m.get(k, "") for k in ("role", "content", "mode")} for m in state.messages]
     _consume_hosted_quota()
-    with st.spinner("Checking context and drafting a response…"), api_key_override(state.byo_api_key):
+    with (
+        st.spinner("Checking context and drafting a response…"),
+        api_key_override(state.byo_api_key),
+        session_scope(state.ui_session_id),
+    ):
         result = ask_devmind(prompt, chat_history=history)
     state.messages.extend(
         [
@@ -311,11 +318,13 @@ def _manage_document(doc: dict) -> None:
             st.write("Permanently delete this PDF and its indexed excerpts?")
             st.text(name)
             if st.button("Confirm deletion", key=f"delete_{name}", type="primary"):
-                _notice(delete_document(name))
+                with session_scope(state.ui_session_id):
+                    _notice(delete_document(name))
                 st.rerun()
 
 
-stats = get_kb_stats()
+with session_scope(state.ui_session_id):
+    stats = get_kb_stats()
 with api_key_override(state.byo_api_key):
     key_configured = is_api_key_configured()
 quota_blocked = key_configured and not _can_spend_quota()
@@ -409,8 +418,9 @@ with st.sidebar:
         label_visibility="collapsed",
     )
     if uploaded:
-        for file in uploaded:
-            _notice(save_uploaded_pdf(file.name, file.getvalue(), allow_overwrite=replace))
+        with session_scope(state.ui_session_id):
+            for file in uploaded:
+                _notice(save_uploaded_pdf(file.name, file.getvalue(), allow_overwrite=replace))
         # Reset the widget so a rerun cannot restore a document the user deleted.
         state.upload_version += 1
         st.rerun()
@@ -424,7 +434,11 @@ with st.sidebar:
         disabled=not stats["pdf_count"] or chat_disabled,
     ):
         _consume_hosted_quota()
-        with st.spinner("Indexing changed PDFs…"), api_key_override(state.byo_api_key):
+        with (
+            st.spinner("Indexing changed PDFs…"),
+            api_key_override(state.byo_api_key),
+            session_scope(state.ui_session_id),
+        ):
             _notice(build_vector_db(reset=False))
         st.rerun()
 
@@ -438,24 +452,37 @@ with st.sidebar:
             disabled=sample_loaded,
             help="Loads the bundled 2-page Project Orion Release Notes PDF so you can test RAG citations right away.",
         ):
-            saved = save_uploaded_pdf(
-                SAMPLE_PDF_NAME,
-                SAMPLE_PDF_PATH.read_bytes(),
-                allow_overwrite=False,
-            )
-            _notice(saved)
+            with session_scope(state.ui_session_id):
+                saved = save_uploaded_pdf(
+                    SAMPLE_PDF_NAME,
+                    SAMPLE_PDF_PATH.read_bytes(),
+                    allow_overwrite=False,
+                )
             if saved["ok"] and key_configured and _can_spend_quota():
                 _consume_hosted_quota()
-                with st.spinner("Indexing Project Orion sample PDF…"), api_key_override(state.byo_api_key):
-                    _notice(build_vector_db(reset=False))
-            elif saved["ok"] and quota_blocked:
-                state.notices.append(
-                    ("warning", "Sample PDF saved, but the session demo quota is reached. Add your own key to index it.")
-                )
-            elif saved["ok"]:
-                state.notices.append(
-                    ("info", "Sample PDF saved. Set GOOGLE_API_KEY and click Index documents to search it.")
-                )
+                with (
+                    st.spinner("Indexing Project Orion sample PDF…"),
+                    api_key_override(state.byo_api_key),
+                    session_scope(state.ui_session_id),
+                ):
+                    idx_res = build_vector_db(reset=False)
+                _notice(idx_res)
+            else:
+                _notice(saved)
+                if saved["ok"] and quota_blocked:
+                    state.notices.append(
+                        (
+                            "warning",
+                            "Sample PDF saved, but the session demo quota is reached. Add your own key to index it.",
+                        )
+                    )
+                elif saved["ok"]:
+                    state.notices.append(
+                        (
+                            "info",
+                            "Sample PDF saved. Set GOOGLE_API_KEY and click Index documents to search it.",
+                        )
+                    )
             st.rerun()
 
     if stats["documents"]:
@@ -472,7 +499,11 @@ with st.sidebar:
             disabled=not stats["pdf_count"] or chat_disabled,
         ):
             _consume_hosted_quota()
-            with st.spinner("Rebuilding the library…"), api_key_override(state.byo_api_key):
+            with (
+                st.spinner("Rebuilding the library…"),
+                api_key_override(state.byo_api_key),
+                session_scope(state.ui_session_id),
+            ):
                 _notice(build_vector_db(reset=True))
             st.rerun()
         delete_files = st.checkbox("Also delete all PDFs", key="delete_pdfs")
@@ -483,7 +514,8 @@ with st.sidebar:
                 else "Clear the index and keep the PDFs?"
             )
             if st.button("Confirm clear", key="clear", type="primary"):
-                _notice(clear_vector_db(delete_files=delete_files))
+                with session_scope(state.ui_session_id):
+                    _notice(clear_vector_db(delete_files=delete_files))
                 st.rerun()
 
     with st.expander(
@@ -517,7 +549,11 @@ with st.sidebar:
             st.caption("Key configured. Live access unchecked.")
         else:
             st.warning("Add GOOGLE_API_KEY to your environment or Streamlit secrets.")
-    st.caption("Everyone with access shares this library. Chat history is local to this session.")
+    st.markdown(
+        '<div class="dm-citation-bar"><span class="dm-mode-badge dm-mode-rag">Private Session</span></div>',
+        unsafe_allow_html=True,
+    )
+    st.caption("Uploads, index, and chat history are isolated to this browser session.")
 
 
 if not key_configured:
@@ -542,7 +578,7 @@ if not state.messages:
     if sample_ready:
         suggestions = [
             ("Which port does Project Orion use in production?", "dns"),
-            ("Who owns the Project Orion release and what is the rollback command?", "verified_user"),
+            ("Who owns Orion's release and rollback?", "verified_user"),
             ("Summarize my PDFs with page citations", "description"),
             ("Compare RAG and fine-tuning", "compare_arrows"),
         ]

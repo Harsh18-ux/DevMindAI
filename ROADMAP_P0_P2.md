@@ -13,7 +13,10 @@ Incremental engineering roadmap for **DevMind AI** (`Harsh18-ux/DevMindAI`). Eac
   - Added context-local `api_key_override()` and `UI_SESSION_REQUEST_LIMIT` (default `20`) in `src/config.py` so BYO keys never mutate `os.environ` or leak across users.
   - Added sidebar password input (**Use my own Gemini API key (optional)**), hosted quota meter, and quota gating across chat, voice transcription, indexing, sample PDF indexing, and full rebuild in `app/ui.py`.
   - Added `tests/test_session_quota.py`.
-- [ ] **3. [P0] Session-scoped upload isolation / privacy badge** on `app/ui.py`.
+- [x] **3. [P0] Session-scoped upload isolation / privacy badge** on `app/ui.py`.
+  - Added validated `session_scope(session_id)` in `src/rag.py` isolating each browser session to `data/s_<hex>` and `<collection>_s_<hex>`, and filtered `s_*` directories out of root `list_pdf_files()`.
+  - Scoped all Streamlit library/index/chat calls to `state.ui_session_id`, added a **Private Session** sidebar badge, shortened the second Orion starter button to prevent ellipsis truncation, and suppressed the redundant `"Saved ..."` notice during 1-click auto-indexing.
+  - Added `tests/test_session_isolation.py` and updated `test_conversation.py` / `test_sample_pdf.py`.
 - [ ] **4. [P0] Align README (Live on Cloud vs Local Only)** & draft next release notes.
 - [ ] **5. [P1] Wire `frontend/app.js` to `POST /ask/stream` (SSE token streaming).**
 - [ ] **6. [P1] Replace `alert()` / `confirm()` in `frontend/app.js`** with inline toast & confirmation modal UI.
