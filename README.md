@@ -7,15 +7,27 @@
 
 Ask software engineering questions, search PDFs with vector and keyword ranking, and inspect the pages behind document answers. DevMind AI combines the two rankings using reciprocal rank fusion (RRF).
 
-- **Live Cloud UI** ([https://devmindai-harsh.streamlit.app/](https://devmindai-harsh.streamlit.app/)) with native **voice input**, **Listen/Stop read-aloud**, prompt templates, chat search, bookmarks, response feedback, and **Markdown / JSON / printable HTML** exports.
-- **Workspace web app** at [localhost](http://127.0.0.1:8000/web/) via `.\run_web_app.ps1` with SQLite accounts, persistent history, bookmarks and isolated PDF collections. The API also offers server-sent events at `POST /ask/stream`.
-- **Windows Local Desktop Agent** (`.\run_desktop_agent.ps1`) with sandboxed file read/search, Gemini Vision `/screen`, diff-preview `/write` + `/undo`, blocklist-protected `/run`, multi-step LangGraph `/plan`, reusable `/playbooks`, and optional PyAutoGUI `/gui`.
-
 ![DevMind AI Live UI](docs/assets/devmind_live_ui.png)
 
-> See [Architecture](docs/ARCHITECTURE.md) · [Production Scale-Out Blueprint](docs/DEPLOYMENT_PROD.md) · [Security Policy](SECURITY.md) · [Changelog](CHANGELOG.md) · [4-Month Roadmap](ROADMAP_4_MONTHS.md)
+> See [Architecture](docs/ARCHITECTURE.md) · [Production Scale-Out Blueprint](docs/DEPLOYMENT_PROD.md) · [Security Policy](SECURITY.md) · [Changelog](CHANGELOG.md) · [P0–P2 Roadmap](ROADMAP_P0_P2.md) · [4-Month Roadmap](ROADMAP_4_MONTHS.md)
 
-**Example** — A two-page release guide says Orion uses port 9132 and names its release owner on the second page. Ask “Which port does Project Orion use according to orion.pdf?” and follow up with “Who owns its release?” The [live smoke test](tests/live_smoke.py) checks both answers, the second-page citations and the rewritten search.
+### Live on Cloud vs. Local Only
+
+| Feature | Live Cloud Demo ([devmindai-harsh.streamlit.app](https://devmindai-harsh.streamlit.app/)) | Local Only (`run_web_app.ps1` / `run_desktop_agent.ps1`) |
+| :--- | :---: | :---: |
+| Hybrid dense + lexical (RRF) RAG & verified page citations | Live | Available |
+| 1-click **Load sample PDF** (`orion_release_notes.pdf`) + starter questions | Live | Available |
+| Per-browser-session PDF & ChromaDB isolation (**Private Session**) | Live | Available |
+| Hosted request quota (`20`/session) + optional BYO Gemini API key | Live | Available |
+| Native voice input (chat bar mic), Read Aloud, prompt templates, bookmarks & MD/JSON/HTML exports | Live | Available |
+| SQLite user accounts & persistent multi-workspace web app (`/web`) | Local / self-hosted | Available |
+| SSE token streaming endpoint (`POST /ask/stream`) | Local / self-hosted API | Available |
+| Windows desktop agent (`/files`, `/screen`, diff `/write` + `/undo`, `/plan`, `/playbooks`, optional `/gui`) | Not hosted | Local Windows CLI |
+| Eval & telemetry dashboard (`run_eval_dashboard.ps1`) | Not hosted | Local (`:8502`) |
+
+> **Hosting note:** The public demo runs on Streamlit Community Cloud's free tier, so it may take ~30–60 seconds to wake after inactivity and uses temporary disk storage. Click **Load sample PDF** after waking to index the bundled 2-page Project Orion release guide in one click.
+
+**Example** — Click **Load sample PDF** to index the bundled 2-page [orion_release_notes.pdf](app/assets/orion_release_notes.pdf), which puts production port `9132`, release owner `Aarav Mehta`, and the rollback command on page 2. Ask “Which port does Project Orion use in production?” and follow up with “Who owns its release?” The separate opt-in [live smoke test](tests/live_smoke.py) generates its own two-page synthetic Orion PDF (`Mira Sol`, port `9132`) to verify both answers, page 2 citations, and query rewriting end to end.
 
 ## Run locally
 
@@ -104,6 +116,7 @@ flowchart TD
 | `CHAT_HISTORY_MAX_MESSAGES` | 12 | Six complete user and assistant pairs by default |
 | `RAG_TOP_K` | 4 | Maximum retrieved excerpts |
 | `MAX_UPLOAD_SIZE_MB` | 50 | Per-PDF limit. Streamlit also enforces `maxUploadSize` in its config |
+| `UI_SESSION_REQUEST_LIMIT` | 20 | Hosted Streamlit requests per browser session before requiring a BYO Gemini key |
 | `API_RATE_LIMIT_PER_MIN` | 60 | Requests per client IP, per API process, excluding health probes |
 | `DEVMIND_DB_PATH` | `data_store/devmind_users.sqlite3` | Process environment override for the account database |
 
@@ -178,7 +191,7 @@ Compose runs Streamlit with `docker compose up --build -d`. Use `docker compose 
 
 ### Deployment boundaries
 
-- **Streamlit and the top-level document endpoints share a library within each installation.** Anyone with access can change that library and use Gemini quota. Account sign-in protects the workspace routes only. Keep access private or protect the entire deployment with authentication, request limits and TLS. Upload only material you may send to Gemini. The provider receives extracted text, prompts, recent history and relevant excerpts.
+- **Streamlit isolates each browser session (`data/s_<hex>/` and `<collection>_s_<hex>`), while top-level API routes share the root library within each installation.** Keep API access private or protect the entire deployment with authentication, request limits and TLS. Account sign-in protects the `/workspaces/{id}` routes. Visitors on the hosted Streamlit demo can supply their own session-scoped Gemini API key (stored only in `contextvars` memory for that request, never written to disk or `os.environ`). Upload only material you may send to Gemini. The provider receives extracted text, prompts, recent history and relevant excerpts.
 - The API planner cannot read local files or capture the server desktop. Use the local CLI for those actions. Playbook storage and unscoped API routes are shared across the installation.
 - Run one application process per local store. [Chroma's system constraints](https://cookbook.chromadb.dev/core/system_constraints/) cover concurrent writers. Use separate stores for parallel demos.
 - For a private Streamlit Community Cloud demo, select `app/ui.py`, choose Python 3.13 and add `GOOGLE_API_KEY` via [Streamlit secrets](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/secrets-management). Treat local cloud storage as temporary. Use persistent volumes for a durable library.

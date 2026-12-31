@@ -2,6 +2,13 @@
 
 All notable changes to **DevMind AI** are documented in this file.
 
+## v6.1.0 (Draft) — 2027-01-01 (P0 Cloud Demo Hardening & Documentation Alignment)
+- Added bundled 2-page sample PDF (`app/assets/orion_release_notes.pdf`), 1-click **Load sample PDF** auto-indexer, and sample-specific starter questions on `app/ui.py` (`tests/test_sample_pdf.py`).
+- Added context-local `api_key_override()` and `UI_SESSION_REQUEST_LIMIT` (`src/config.py`), sidebar BYO Gemini API key input, hosted quota meter, and quota gating across chat, voice transcription, and indexing (`tests/test_session_quota.py`).
+- Added validated `session_scope(session_id)` (`src/rag.py`) isolating each Streamlit browser session to `data/s_<hex>` and `<collection>_s_<hex>`, filtered `s_*` dirs from root `list_pdf_files()`, added the **Private Session** badge, shortened the second Orion starter label, and removed the duplicate auto-index notice (`tests/test_session_isolation.py`).
+- Closed SQLite connections cleanly via `contextlib.closing`, prevented root library scans from reading `ws_*` folders, fixed streamed block word spacing, and added workspace deletion cleanup (19-file audit included with Milestone 1).
+- Updated `README.md` with a **Live on Cloud vs. Local Only** matrix, Streamlit free-tier wake-up note, `UI_SESSION_REQUEST_LIMIT` config row, and accurate session-isolation docs; drafted `docs/RELEASE_NOTES_v6.1.0.md`.
+
 ## v6.0.0 — 2026-12-26 (Workspace RAG Isolation, Hybrid RRF, SSE Streaming & Portfolio Showcase)
 - Added thread-safe `workspace_scope(workspace_id)` in `src/rag.py` and isolated per-workspace endpoints (`/workspaces/{id}/documents`, `/upload`, `/index`) in `app/api.py`.
 - Added pure-Python **hybrid dense + lexical Reciprocal Rank Fusion (RRF)** reranking (`hybrid_rerank()`) inside `retrieve_documents()`.
